@@ -21,6 +21,7 @@
           "edit_devices": "Edit / remove device",
           "boiler_settings": "Boiler: power & switch entities",
           "boiler_pumps": "Boiler: pumps (smart sockets)",
+          "boiler_heads": "Boiler: tell the thermostatic heads",
           "add_branch": "Add heating branch",
           "edit_branches": "Edit / remove zone",
           "add_zone": "Add sensor-only zone"
@@ -78,6 +79,13 @@
         "description": "Smart sockets / switch entities that follow the boiler on/off state (turn on with the boiler, turn off with it).",
         "data": {
           "boiler_pumps": "Pump switches"
+        }
+      },
+      "boiler_heads": {
+        "title": "Boiler state to the heads",
+        "description": "The `boiler` switches of thermostatic heads with the custom firmware. They are switched off while the boiler does not heat (its on/off switch is off, or summer mode is on), so the heads hold their valves instead of moving them for nothing. An unavailable boiler switch counts as heating.",
+        "data": {
+          "boiler_heads": "Head boiler switches"
         }
       },
       "add_branch": {

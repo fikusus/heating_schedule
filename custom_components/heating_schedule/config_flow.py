@@ -59,6 +59,7 @@ from .const import (
     OPT_BED_DAY_TO_NIGHT,
     OPT_BED_NIGHT_TEMP,
     OPT_BED_NIGHT_TO_DAY,
+    OPT_BOILER_HEADS,
     OPT_BOILER_POWER_ENTITY,
     OPT_BOILER_PUMPS,
     OPT_BOILER_SWITCH_ENTITY,
@@ -304,6 +305,7 @@ class HeatingScheduleOptionsFlow(OptionsFlow):
                 "edit_devices",
                 "boiler_settings",
                 "boiler_pumps",
+                "boiler_heads",
                 "add_branch",
                 "add_zone",
                 "edit_branches",
@@ -513,6 +515,25 @@ class HeatingScheduleOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="boiler_pumps", data_schema=schema, errors=errors
         )
+
+    async def async_step_boiler_heads(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        if user_input is not None:
+            self._draft[OPT_BOILER_HEADS] = list(user_input.get(OPT_BOILER_HEADS) or [])
+            return await self._async_save_and_finish()
+
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    OPT_BOILER_HEADS,
+                    default=self._draft.get(OPT_BOILER_HEADS) or [],
+                ): EntitySelector(
+                    EntitySelectorConfig(domain="switch", multiple=True)
+                ),
+            }
+        )
+        return self.async_show_form(step_id="boiler_heads", data_schema=schema)
 
     # ------------------------------------------------------------ branches
 

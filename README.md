@@ -43,8 +43,8 @@ configured afterwards through **Configure**:
   "bedroom" flag that selects the bedroom schedule.
 - **Zones** — heating branches with a valve and pump, or sensor-only zones.
   Each carries its own sensors, offset and bedroom flag.
-- **Boiler** — the power and switch entities and any pumps that follow the
-  boiler directly. There is no room list: demand comes from the devices and
+- **Boiler** — the power and switch entities, any pumps that follow the
+  boiler directly, and thermostatic heads told whether it heats. There is no room list: demand comes from the devices and
   zones.
 
 ## Configuration overview
@@ -137,6 +137,15 @@ combination, along with a switch serving as both actuator and pump.
 
 The boiler pump list is for pumps with no valve of their own, such as a main
 circulation pump, which cannot be run dry against anything.
+
+The boiler head list takes the `boiler` switches of thermostatic heads running
+the custom firmwares (BRT-100 0.8.6, TRV06 0.2.5, TRV801Z 0.8.5). They are
+switched off while the boiler does not heat -- its on/off switch is off, or
+summer mode is on -- and the heads then hold their valves instead of moving
+them for nothing. Only a clear "off" counts: a missing or unavailable boiler
+switch reads as heating, so a lost reading never leaves a room cold. The heads
+drop an "off" that is not repeated within two hours, and the integration
+repeats it every 30 minutes.
 
 ## The card
 

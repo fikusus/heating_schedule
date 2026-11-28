@@ -32,6 +32,7 @@ from .const import (
     OPT_BED_NIGHT_TEMP,
     OPT_BED_NIGHT_TO_DAY,
     OPT_BOILER_ENABLED,
+    OPT_BOILER_HEADS,
     OPT_BOILER_KEEP_ON,
     OPT_BOILER_POWER_ENTITY,
     OPT_BOILER_PUMPS,
@@ -200,6 +201,7 @@ def _boiler_section(opts: dict[str, Any]) -> list[str]:
         _row("Power", _entity(opts.get(OPT_BOILER_POWER_ENTITY))),
         _row("On/off", _entity(opts.get(OPT_BOILER_SWITCH_ENTITY))),
         _row("Pumps", _entities(opts.get(OPT_BOILER_PUMPS))),
+        _row("Heads", _entities(opts.get(OPT_BOILER_HEADS))),
         "",
         "Demand comes from the tracked devices above, each measured against the "
         "target it is actually driven to, offset included. A zone takes part by "
@@ -229,6 +231,8 @@ def _conflicts_section(opts: dict[str, Any]) -> list[str]:
     claim(opts.get(OPT_BOILER_SWITCH_ENTITY), "boiler on/off")
     for pump in opts.get(OPT_BOILER_PUMPS) or []:
         claim(pump, "boiler pump")
+    for head in opts.get(OPT_BOILER_HEADS) or []:
+        claim(head, "boiler state to a head")
 
     clashes = {e: owners for e, owners in drivers.items() if len(owners) > 1}
     if not clashes:

@@ -22,6 +22,7 @@ OPT_BOILER_PUMPS = "boiler_pumps"
 OPT_BOILER_ENABLED = "boiler_enabled"
 OPT_BOILER_SUMMER = "boiler_summer_mode"
 OPT_BOILER_KEEP_ON = "boiler_keep_on"
+OPT_BOILER_HEADS = "boiler_heads"
 
 DEV_ENTITY_ID = "entity_id"
 DEV_OFFSET = "offset"
@@ -78,6 +79,7 @@ DEFAULTS: dict = {
     OPT_BOILER_ENABLED: False,
     OPT_BOILER_SUMMER: False,
     OPT_BOILER_KEEP_ON: False,
+    OPT_BOILER_HEADS: [],
 }
 
 PLATFORMS = ["number", "time", "sensor", "switch", "climate"]
@@ -103,6 +105,10 @@ DEFAULT_MIN_CYCLE_S = 300
 # The interlock is re-asserted on this interval regardless of events, so a
 # missed state update cannot leave the pump running against a closed valve.
 WATCHDOG_INTERVAL_S = 60
+
+# The heads drop a "boiler off" that is not repeated within two hours, so a
+# lost Home Assistant can never leave a room cold. Repeat it well inside that.
+HEADS_REPEAT_S = 1800
 
 BOILER_POWER_MIN = 1
 BOILER_POWER_MAX = 100

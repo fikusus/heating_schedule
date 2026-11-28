@@ -35,6 +35,7 @@ from .const import (
     ROOM_SENSOR,
 )
 from .coordinator import HeatingScheduleCoordinator
+from .heads import HeadNotifier
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -66,6 +67,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     domain_data[f"{entry.entry_id}_{DATA_BRANCHES}"] = branches
 
     await coordinator.async_setup()
+
+    heads = HeadNotifier(hass, entry)
+    await heads.async_setup()
+    domain_data[f"{entry.entry_id}_heads"] = heads
 
     entry.async_on_unload(entry.add_update_listener(_async_reload_if_structure_changed))
 
@@ -166,6 +171,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.entry_id, None
     )
     domain_data.pop(f"{entry.entry_id}_sig", None)
+    heads: HeadNotifier | None = domain_data.pop(f"{entry.entry_id}_heads", None)
+    if heads is not None:
+        await heads.async_teardown()
     if coordinator is not None:
         await coordinator.async_teardown()
     return ok
