@@ -110,6 +110,15 @@ WATCHDOG_INTERVAL_S = 60
 # lost Home Assistant can never leave a room cold. Repeat it well inside that.
 HEADS_REPEAT_S = 1800
 
+# A head that missed a change -- it was offline while its Zigbee2MQTT restarted,
+# say -- is put right on this interval, and at once when it comes back online.
+HEADS_CHECK_S = 300
+
+# A room that stops reporting keeps its last shortfall this long. Restarting a
+# Zigbee2MQTT instance takes the rooms behind it offline for half a minute, and
+# dropping them from demand switched the boiler off for exactly that long.
+DEMAND_GRACE_S = 900
+
 BOILER_POWER_MIN = 1
 BOILER_POWER_MAX = 100
 

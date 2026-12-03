@@ -115,6 +115,11 @@ now counts as such. Earlier versions compared against the bare schedule target,
 so raising a room's offset quietly left the boiler under-reading demand in
 exactly that room.
 
+A room that stops reporting keeps its last shortfall for 15 minutes, marked
+`stale` in the breakdown. Restarting a Zigbee2MQTT instance takes the rooms
+behind it offline for half a minute; dropping them made the remaining rooms
+decide alone, and the boiler went off and on again around every restart.
+
 ### Seeing the breakdown
 
 `sensor.*_boiler_max_diff` carries the whole calculation in a `demand`
@@ -145,7 +150,9 @@ summer mode is on -- and the heads then hold their valves instead of moving
 them for nothing. Only a clear "off" counts: a missing or unavailable boiler
 switch reads as heating, so a lost reading never leaves a room cold. The heads
 drop an "off" that is not repeated within two hours, and the integration
-repeats it every 30 minutes.
+repeats it every 30 minutes. A command sent while a head is offline is lost, so
+a head that comes back online is told the current state at once, and every
+5 minutes any head whose switch disagrees is told again.
 
 ## The card
 

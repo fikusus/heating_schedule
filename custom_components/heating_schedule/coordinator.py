@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time as monotime
 from datetime import datetime, time
 from typing import Any, Callable
 
@@ -19,6 +20,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     BRANCH_SENSORS,
     DEFAULTS,
+    DEMAND_GRACE_S,
     DEV_ENTITY_ID,
     DEV_IS_BEDROOM,
     DEV_OFFSET,
@@ -133,6 +135,8 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._unsub_times: list[Callable[[], None]] = []
         self._unsub_states: Callable[[], None] | None = None
         self._unsub_options: Callable[[], None] | None = None
+        # Last shortfall row per device, with the monotonic time it was read.
+        self._last_rows: dict[str, tuple[float, dict[str, Any]]] = {}
 
     async def async_setup(self) -> None:
         self._register_time_listeners()
@@ -293,6 +297,7 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         summer = bool(opts.get(OPT_BOILER_SUMMER, False))
         demand: list[dict[str, Any]] = []
         tasks = []
+        now = monotime.monotonic()
 
         for dev in opts.get(OPT_DEVICES, []) or []:
             entity_id: str = dev[DEV_ENTITY_ID]
@@ -300,6 +305,7 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             state = self.hass.states.get(entity_id)
             if state is None or state.state in _UNUSABLE:
                 _LOGGER.debug("Skipping %s — state %s", entity_id, state)
+                self._keep_last_row(entity_id, now, summer, demand)
                 continue
 
             if summer:
@@ -309,14 +315,16 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 target = _with_offset(base, dev.get(DEV_OFFSET, 0.0))
                 ambient = _as_float(state.attributes.get("current_temperature"))
                 if ambient is not None:
-                    demand.append(
-                        _demand_row(
-                            entity_id,
-                            state.attributes.get("friendly_name") or entity_id,
-                            target,
-                            ambient,
-                        )
+                    row = _demand_row(
+                        entity_id,
+                        state.attributes.get("friendly_name") or entity_id,
+                        target,
+                        ambient,
                     )
+                    self._last_rows[entity_id] = (now, row)
+                    demand.append(row)
+                else:
+                    self._keep_last_row(entity_id, now, summer, demand)
 
             tasks.append(
                 self.hass.services.async_call(
@@ -334,6 +342,32 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     _LOGGER.warning("set_temperature failed: %s", r)
 
         return demand
+
+    def _keep_last_row(
+        self,
+        entity_id: str,
+        now: float,
+        summer: bool,
+        demand: list[dict[str, Any]],
+    ) -> None:
+        """Let a room that went quiet keep its last shortfall for a while.
+
+        Restarting a Zigbee2MQTT instance takes every room behind it offline
+        for half a minute. Dropping those rooms from demand made the remaining
+        ones decide alone, and the boiler was switched off and on again around
+        each restart -- long enough for a head that missed the "on" to hold its
+        valve shut. A room that stays silent past the grace period drops out
+        as before.
+        """
+        last = self._last_rows.get(entity_id)
+        if summer or last is None:
+            return
+        seen, row = last
+        if now - seen > DEMAND_GRACE_S:
+            self._last_rows.pop(entity_id, None)
+            return
+        demand.append({**row, "stale": True})
+
 
 def _as_float(value: Any) -> float | None:
     try:
