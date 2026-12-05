@@ -97,8 +97,21 @@ motorised one) and a minimum interval between pump starts, which guards against
 short cycling. `hvac_action` reports `preheating` while heat is wanted but the
 pump is still held back, so a waiting branch does not look idle.
 
-A pump cannot be configured without an actuator: with no valve to confirm open,
-the interlock would never let it start.
+A branch may also have a pump and **no actuator**: a loop that heats while its
+pump runs. There is no valve to wait for, so the pump simply follows the zone's
+demand, still held to the minimum interval between starts. Such a loop needs a
+non-return valve, otherwise the other pumps drive water backwards through it
+while its own pump stands.
+
+A branch heats only while the boiler's on/off switch is actually on, whoever
+switched it: a boiler turned off by hand stops the zone pumps too, so no pump
+moves cold water. An unavailable boiler switch counts as on.
+
+Every branch with a pump or a valve gets a **`<zone> Zone Control`** switch. Off
+lets the zone go: it heats whenever the boiler is on, valve open and pump
+running, exactly as the loop did before it had a zone. It still reports its
+temperature and still counts towards boiler demand. On hands it back to its
+thermostat. Flipping it rebuilds nothing.
 
 Summer mode stops zones outright rather than driving them to maximum the way it
 does with ordinary climate devices.
@@ -119,6 +132,25 @@ A room that stops reporting keeps its last shortfall for 15 minutes, marked
 `stale` in the breakdown. Restarting a Zigbee2MQTT instance takes the rooms
 behind it offline for half a minute; dropping them made the remaining rooms
 decide alone, and the boiler went off and on again around every restart.
+
+### Power level: proportional, optionally with an integral
+
+By default the power level is proportional to the worst shortfall:
+`1 + 99 × clamp(shortfall, 0…1 °C)`. That holds power only while a room stays
+short of its target, so on a frosty day the house settles a fixed distance below
+it: at −6 °C outside a house that needs ~77 % only gets it with a room 0.77 °C
+short.
+
+The **Boiler PI** switch adds an integral to that power. By day, while the boiler
+is on, it grows by 1 % per °C of shortfall per minute (0.5 °C short adds 30 % an
+hour) and shrinks the same way when the worst room is past its target, until the
+power that actually holds the house has been learned; no outdoor sensor is
+needed. Overnight it is frozen and left out, so the night set-back lets the
+house coast exactly as before, and the morning starts from the value that held
+the house the day before. It does not push further into 100 % or 1 %, stays
+within −50…+90 %, survives restarts, and is shown by
+`sensor.*_boiler_power_integral`. Switching it off returns to the plain
+proportional level and clears it.
 
 ### Seeing the breakdown
 

@@ -50,7 +50,9 @@ from .const import (
     DEVICE_NAME,
     DOMAIN,
     OPT_BOILER_SUMMER,
+    OPT_BOILER_SWITCH_ENTITY,
     OPT_BRANCHES,
+    OPT_BRANCHES_RELEASED,
     TEMP_MAX,
     TEMP_MIN,
     TEMP_STEP,
@@ -100,6 +102,7 @@ class HeatingZoneClimate(ClimateEntity, RestoreEntity):
         self._branch_id: str = zone[BRANCH_ID]
         self._controller = controller
         self._demand = False
+        self._call = False
         self._unsub_sensors = None
         self._attr_unique_id = f"{entry.entry_id}_branch_{self._branch_id}"
         self._attr_name = zone.get(BRANCH_NAME) or "Zone"
@@ -141,7 +144,30 @@ class HeatingZoneClimate(ClimateEntity, RestoreEntity):
         self.async_on_remove(
             self._entry.add_update_listener(self._async_options_changed)
         )
+        boiler_switch = (self._entry.options or {}).get(OPT_BOILER_SWITCH_ENTITY)
+        if boiler_switch and self._controller is not None:
+            # The pump follows the boiler being on, however it got switched.
+            self.async_on_remove(
+                async_track_state_change_event(
+                    self.hass, [boiler_switch], self._async_boiler_changed
+                )
+            )
         await self._async_control()
+
+    def _released(self) -> bool:
+        released = (self._entry.options or {}).get(OPT_BRANCHES_RELEASED) or []
+        return self._branch_id in released
+
+    def _boiler_on(self) -> bool:
+        """Whether the boiler's on/off switch is actually on.
+
+        Read from the switch itself, so a boiler turned off by hand counts too:
+        a pump has no business moving cold water. A missing or unreadable
+        switch counts as on, the way the loop ran before it had a zone.
+        """
+        entity_id = (self._entry.options or {}).get(OPT_BOILER_SWITCH_ENTITY)
+        state = self.hass.states.get(entity_id) if entity_id else None
+        return state is None or state.state != "off"
 
     def _subscribe_sensors(self) -> None:
         if self._unsub_sensors is not None:
@@ -198,6 +224,7 @@ class HeatingZoneClimate(ClimateEntity, RestoreEntity):
             "pump": cfg.get(BRANCH_PUMP),
             "hysteresis": self._hysteresis(),
             "demand": self._demand,
+            "zone_control": not self._released(),
             "summer_mode": self._summer_mode(),
         }
 
@@ -236,25 +263,39 @@ class HeatingZoneClimate(ClimateEntity, RestoreEntity):
 
     async def _async_control(self) -> None:
         """Decide whether the zone is calling for heat, and act on it."""
+        # The thermostat's own decision, kept across passes: the deadband
+        # needs the previous one even while the boiler holds the pump back.
+        current = self.current_temperature
+        target = self._attr_target_temperature
+        if current is None or target is None:
+            # No readable sensor, or no setpoint yet. Do not guess.
+            self._call = False
+        else:
+            half = self._hysteresis() / 2
+            diff = target - current
+            if diff >= half:
+                self._call = True
+            elif diff <= -half:
+                self._call = False
+            # Inside the deadband the previous decision stands.
+
         if self._attr_hvac_mode == HVACMode.OFF or self._summer_mode():
             # Summer mode pushes tracked climate devices to their max_temp so
             # valves open. Taken literally that would run a branch pump all
             # summer, so a zone stops instead.
             self._demand = False
+        elif self._controller is None:
+            self._demand = self._call
+        elif not self._boiler_on():
+            # The boiler is off, by the schedule or by hand: no pump moves
+            # cold water. The zone's temperature still reaches boiler demand.
+            self._demand = False
+        elif self._released():
+            # Zone control switched off: heat whenever the boiler heats, as
+            # the loop did before it had a zone.
+            self._demand = True
         else:
-            current = self.current_temperature
-            target = self._attr_target_temperature
-            if current is None or target is None:
-                # No readable sensor, or no setpoint yet. Do not guess.
-                self._demand = False
-            else:
-                half = self._hysteresis() / 2
-                diff = target - current
-                if diff >= half:
-                    self._demand = True
-                elif diff <= -half:
-                    self._demand = False
-                # Inside the deadband the previous decision stands.
+            self._demand = self._call
 
         if self._controller is not None:
             await self._controller.async_set_demand(self._demand)
@@ -265,6 +306,10 @@ class HeatingZoneClimate(ClimateEntity, RestoreEntity):
 
     @callback
     def _async_sensor_changed(self, _event) -> None:
+        self.hass.async_create_task(self._async_control_and_write())
+
+    @callback
+    def _async_boiler_changed(self, _event) -> None:
         self.hass.async_create_task(self._async_control_and_write())
 
     @callback

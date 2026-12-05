@@ -270,7 +270,7 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         if self.boiler is not None:
             boiler_state = await self.boiler.evaluate_and_apply(
-                opts, [row["diff"] for row in demand]
+                opts, [row["diff"] for row in demand], main_phase
             )
 
         return {

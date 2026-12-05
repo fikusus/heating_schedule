@@ -23,6 +23,11 @@ OPT_BOILER_ENABLED = "boiler_enabled"
 OPT_BOILER_SUMMER = "boiler_summer_mode"
 OPT_BOILER_KEEP_ON = "boiler_keep_on"
 OPT_BOILER_HEADS = "boiler_heads"
+OPT_BOILER_PI = "boiler_pi"
+# Ids of the branches whose hardware the schedule has let go of: such a branch
+# runs as if it had no zone control at all, its pump following the boiler.
+# Kept apart from OPT_BRANCHES so that flipping it does not rebuild anything.
+OPT_BRANCHES_RELEASED = "branches_released"
 
 DEV_ENTITY_ID = "entity_id"
 DEV_OFFSET = "offset"
@@ -80,6 +85,8 @@ DEFAULTS: dict = {
     OPT_BOILER_SUMMER: False,
     OPT_BOILER_KEEP_ON: False,
     OPT_BOILER_HEADS: [],
+    OPT_BOILER_PI: False,
+    OPT_BRANCHES_RELEASED: [],
 }
 
 PLATFORMS = ["number", "time", "sensor", "switch", "climate"]
@@ -121,6 +128,18 @@ DEMAND_GRACE_S = 900
 
 BOILER_POWER_MIN = 1
 BOILER_POWER_MAX = 100
+
+# Integral part of the boiler controller (switch "Boiler PI"). The proportional
+# part alone needs a lasting shortfall to hold any power: at -6 C outside the
+# house wants ~77 %, which it only got with a room 0.77 C short of its target.
+# The integral learns that power instead. Rate: % per (C x minute) -- a 0.5 C
+# shortfall adds 30 % an hour. It runs only by day with the boiler on and is
+# frozen overnight, so the night set-back still lets the house coast, and the
+# morning starts from the power that held the house the day before.
+PI_KI = 1.0
+PI_INTEGRAL_MIN = -50.0
+PI_INTEGRAL_MAX = 90.0
+PI_MAX_STEP_MIN = 10.0   # a longer gap between evaluations counts as this much
 
 DEVICE_NAME = "Heating Schedule"
 DEVICE_MANUFACTURER = "heating_schedule"

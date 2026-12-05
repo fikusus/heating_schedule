@@ -82,6 +82,15 @@ SENSOR_SPECS: list[dict[str, Any]] = [
         "data_path": ("boiler", "power"),
         "kind": "power",
     },
+    {
+        # What the "Boiler PI" integral adds to the proportional power now,
+        # learned by day, frozen overnight. 0 while the switch is off.
+        "key": "boiler_integral",
+        "name": "Boiler Power Integral",
+        "icon": "mdi:sigma",
+        "data_path": ("boiler", "integral"),
+        "kind": "power",
+    },
 ]
 
 

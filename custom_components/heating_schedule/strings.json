@@ -139,8 +139,7 @@
     "error": {
       "no_sensors": "Pick at least one temperature sensor, otherwise the branch can never decide to heat.",
       "same_entity": "The actuator and the pump must be different switches.",
-      "entity_in_use": "This entity is already driven elsewhere in this integration. A valve or pump must have exactly one owner.",
-      "pump_needs_actuator": "A pump needs an actuator. The interlock only lets the pump run while the valve is confirmed open, so a pump with no valve would never start."
+      "entity_in_use": "This entity is already driven elsewhere in this integration. A valve or pump must have exactly one owner."
     }
   },
   "entity": {
@@ -202,6 +201,9 @@
       },
       "boiler_power_target": {
         "name": "Boiler Power Target"
+      },
+      "boiler_integral": {
+        "name": "Boiler Power Integral"
       }
     },
     "switch": {
@@ -213,6 +215,9 @@
       },
       "boiler_keep_on": {
         "name": "Boiler Keep On"
+      },
+      "boiler_pi": {
+        "name": "Boiler PI"
       }
     }
   }

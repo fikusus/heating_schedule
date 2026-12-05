@@ -208,10 +208,8 @@ def _validate_branch(
         # One switch for both would start the pump at the same instant as the
         # valve, against a valve that has not travelled yet.
         errors[BRANCH_PUMP] = "same_entity"
-    if pump and not actuator:
-        # The interlock gates the pump on a confirmed-open valve. With no valve
-        # to confirm, the pump would simply never be allowed to run.
-        errors[BRANCH_ACTUATOR] = "pump_needs_actuator"
+    # A pump with no actuator is a pump-only loop: it heats while its pump runs
+    # and relies on a non-return valve while it stands (see branch.py).
 
     # A valve or pump must answer to exactly one owner. The boiler mirrors its
     # own on/off state onto its pumps and knows nothing about any actuator, so
@@ -589,6 +587,8 @@ class HeatingScheduleOptionsFlow(OptionsFlow):
                 + (
                     f" ({b[BRANCH_ACTUATOR]} + {b[BRANCH_PUMP]})"
                     if b.get(BRANCH_ACTUATOR) and b.get(BRANCH_PUMP)
+                    else f" (pump {b[BRANCH_PUMP]})"
+                    if b.get(BRANCH_PUMP)
                     else " (sensors only)"
                 ),
             }

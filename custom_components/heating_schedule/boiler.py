@@ -13,6 +13,17 @@ power level and an on/off state:
     power    = round(clamped * 99 + 1)
     switch   = OFF if max_diff < 0 else ON
 
+With "Boiler PI" on, an integral is added to that power by day:
+
+    integral += PI_KI * max_diff * minutes      (day, boiler on, not saturated)
+    power     = clamp(round(clamped * 99 + 1 + integral), 1, 100)
+
+The proportional part alone holds power only while a room stays short of its
+target, so the house settled a fixed distance below it -- 0.5 to 1 C on frosty
+days. The integral removes that offset without an outdoor sensor. Overnight it
+is frozen and left out, so the set-back works as before; in the morning it comes
+back with the value that held the house the day before. It survives restarts.
+
 Earlier versions read a separate list of room sensors of their own. That list
 duplicated what the climate entities already knew, and comparing against the
 bare schedule target meant a room's offset was ignored: a room driven to
@@ -24,19 +35,34 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
 
 from .const import (
+    DOMAIN,
     OPT_BOILER_ENABLED,
     OPT_BOILER_KEEP_ON,
+    OPT_BOILER_PI,
     OPT_BOILER_POWER_ENTITY,
     OPT_BOILER_PUMPS,
     OPT_BOILER_SUMMER,
     OPT_BOILER_SWITCH_ENTITY,
+    PHASE_DAY,
+    PHASE_TRANSITION_TO_DAY,
+    PI_INTEGRAL_MAX,
+    PI_INTEGRAL_MIN,
+    PI_KI,
+    PI_MAX_STEP_MIN,
 )
+
+# Phases in which the integral is applied; it also learns only in PHASE_DAY.
+_PI_PHASES = (PHASE_DAY, PHASE_TRANSITION_TO_DAY)
+_STORE_VERSION = 1
+_SAVE_DELAY_S = 60
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,9 +86,64 @@ class BoilerController:
         self.hass = hass
         self.entry = entry
         self.coordinator = coordinator
+        self._store: Store = Store(
+            hass, _STORE_VERSION, f"{DOMAIN}.{entry.entry_id}.boiler_pi"
+        )
+        self._integral = 0.0
+        self._loaded = False
+        self._last_eval: float | None = None  # monotonic seconds
+
+    async def _async_load(self) -> None:
+        if self._loaded:
+            return
+        self._loaded = True
+        data = await self._store.async_load() or {}
+        try:
+            self._integral = float(data.get("integral", 0.0))
+        except (TypeError, ValueError):
+            self._integral = 0.0
+
+    def _pi(
+        self, opts: dict[str, Any], phase: str | None, max_diff: float,
+        base_power: float, boiler_on: bool,
+    ) -> float:
+        """Advance the integral and return the part of it to apply now."""
+        now = time.monotonic()
+        minutes = 0.0 if self._last_eval is None else (now - self._last_eval) / 60
+        self._last_eval = now
+
+        if not opts.get(OPT_BOILER_PI, False):
+            if self._integral:
+                self._integral = 0.0          # off means plain P, from scratch
+                self._save()
+            return 0.0
+        if phase not in _PI_PHASES:
+            return 0.0                        # night: frozen and left out
+
+        if phase == PHASE_DAY and boiler_on and minutes > 0:
+            err = max(-1.0, min(1.0, max_diff))
+            total = base_power + self._integral
+            # Anti-windup: no further push into a limit already reached.
+            if not ((err > 0 and total >= 100) or (err < 0 and total <= 1)):
+                step = PI_KI * err * min(minutes, PI_MAX_STEP_MIN)
+                self._integral = max(
+                    PI_INTEGRAL_MIN, min(PI_INTEGRAL_MAX, self._integral + step)
+                )
+                self._save()
+        return self._integral
+
+    def _save(self) -> None:
+        self._store.async_delay_save(
+            lambda: {"integral": round(self._integral, 2)}, _SAVE_DELAY_S
+        )
+
+    @property
+    def integral(self) -> float:
+        return self._integral
 
     async def evaluate_and_apply(
-        self, opts: dict[str, Any], shortfalls: list[float]
+        self, opts: dict[str, Any], shortfalls: list[float],
+        phase: str | None = None,
     ) -> dict[str, Any]:
         """Compute boiler state and call services. Return state for the sensors."""
         if not opts.get(OPT_BOILER_ENABLED, False):
@@ -91,15 +172,24 @@ class BoilerController:
 
         max_diff = math.floor(max(shortfalls) * 100) / 100  # 2-decimal floor
         clamped = max(0.0, min(max_diff, 1.0))
-        power = int(round(clamped * 99 + 1))
+        base_power = clamped * 99 + 1
 
         keep_on = bool(opts.get(OPT_BOILER_KEEP_ON, False))
         switch_target = "on" if (max_diff >= 0 or keep_on) else "off"
 
+        await self._async_load()
+        integral = self._pi(
+            opts, phase, max_diff, base_power, switch_target == "on"
+        )
+        power = int(round(max(1.0, min(100.0, base_power + integral))))
+
         _LOGGER.debug(
-            "Boiler: rooms=%d max_diff=%.2f power=%d keep_on=%s -> %s",
+            "Boiler: rooms=%d max_diff=%.2f phase=%s integral=%.1f power=%d "
+            "keep_on=%s -> %s",
             len(shortfalls),
             max_diff,
+            phase,
+            self._integral,
             power,
             keep_on,
             switch_target,
@@ -112,6 +202,7 @@ class BoilerController:
         return {
             "max_diff": max_diff,
             "power": power,
+            "integral": round(self._integral, 1),
             "switch": switch_target,
             "keep_on": keep_on,
             "rooms": len(shortfalls),

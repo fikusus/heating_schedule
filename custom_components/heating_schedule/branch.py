@@ -12,6 +12,11 @@ reporting a state change, and a watchdog that fires regardless of events.
 Ordering is asymmetric and matters. Starting up goes valve first, then pump
 once the actuator has had time to travel. Shutting down goes pump first, then
 valve, and is never delayed by anything.
+
+A branch may also have a pump and no actuator: a loop whose pump alone decides
+whether it heats, with a non-return valve keeping the other pumps from driving
+water backwards through it while it stands. There is no valve to wait for, so
+the pump follows demand, still guarded by the minimum pump interval.
 """
 
 from __future__ import annotations
@@ -244,7 +249,8 @@ class BranchController:
     def _valve_is_open(self) -> bool:
         actuator = self._config.get(BRANCH_ACTUATOR)
         if not actuator:
-            return False
+            # Pump-only branch: nothing to open, nothing that can be shut.
+            return bool(self._config.get(BRANCH_PUMP))
         state = self.hass.states.get(actuator)
         return state is not None and state.state == "on"
 
@@ -257,6 +263,8 @@ class BranchController:
         return max(0.0, min_cycle - elapsed)
 
     def _travel_s(self) -> float:
+        if not self._config.get(BRANCH_ACTUATOR):
+            return 0.0
         return float(self._config.get(BRANCH_TRAVEL_S, DEFAULT_TRAVEL_S))
 
     # --------------------------------------------------------------- outputs

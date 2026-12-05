@@ -1,4 +1,4 @@
-"""Switch platform for heating_schedule: boiler-control toggles."""
+"""Switch platform for heating_schedule: boiler-control and zone-control toggles."""
 
 from __future__ import annotations
 
@@ -11,13 +11,20 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
+    BRANCH_ACTUATOR,
+    BRANCH_ID,
+    BRANCH_NAME,
+    BRANCH_PUMP,
     DEVICE_MANUFACTURER,
     DEVICE_MODEL,
     DEVICE_NAME,
     DOMAIN,
     OPT_BOILER_ENABLED,
     OPT_BOILER_KEEP_ON,
+    OPT_BOILER_PI,
     OPT_BOILER_SUMMER,
+    OPT_BRANCHES,
+    OPT_BRANCHES_RELEASED,
 )
 
 
@@ -37,6 +44,11 @@ SWITCH_SPECS: list[dict[str, Any]] = [
         "name": "Boiler Keep On",
         "icon": "mdi:fire-circle",
     },
+    {
+        "key": OPT_BOILER_PI,
+        "name": "Boiler PI",
+        "icon": "mdi:sigma",
+    },
 ]
 
 
@@ -45,7 +57,24 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    async_add_entities([OptionSwitch(entry, spec) for spec in SWITCH_SPECS])
+    entities: list[SwitchEntity] = [OptionSwitch(entry, spec) for spec in SWITCH_SPECS]
+    entities += [
+        ZoneControlSwitch(entry, zone)
+        for zone in entry.options.get(OPT_BRANCHES, []) or []
+        if zone.get(BRANCH_ID)
+        and (zone.get(BRANCH_ACTUATOR) or zone.get(BRANCH_PUMP))
+    ]
+    async_add_entities(entities)
+
+
+def _device_info(entry: ConfigEntry) -> DeviceInfo:
+    return DeviceInfo(
+        identifiers={(DOMAIN, entry.entry_id)},
+        name=DEVICE_NAME,
+        manufacturer=DEVICE_MANUFACTURER,
+        model=DEVICE_MODEL,
+        entry_type=DeviceEntryType.SERVICE,
+    )
 
 
 class OptionSwitch(SwitchEntity):
@@ -61,13 +90,7 @@ class OptionSwitch(SwitchEntity):
         self._attr_translation_key = self._key
         self._attr_name = spec["name"]
         self._attr_icon = spec["icon"]
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            name=DEVICE_NAME,
-            manufacturer=DEVICE_MANUFACTURER,
-            model=DEVICE_MODEL,
-            entry_type=DeviceEntryType.SERVICE,
-        )
+        self._attr_device_info = _device_info(entry)
         self._unsub: Callable[[], None] | None = None
 
     async def async_added_to_hass(self) -> None:
@@ -96,4 +119,40 @@ class OptionSwitch(SwitchEntity):
     async def _set(self, value: bool) -> None:
         new_options = dict(self._entry.options or {})
         new_options[self._key] = value
+        self.hass.config_entries.async_update_entry(self._entry, options=new_options)
+
+
+class ZoneControlSwitch(OptionSwitch):
+    """On: the schedule drives the zone's pump and valve by its temperature.
+
+    Off: the zone is let go and heats whenever the boiler is on, as it would
+    with no zone control at all -- the valve open, the pump running. The zone
+    still reports its temperature and still counts towards boiler demand.
+    """
+
+    def __init__(self, entry: ConfigEntry, zone: dict[str, Any]) -> None:
+        self._branch_id: str = zone[BRANCH_ID]
+        super().__init__(
+            entry,
+            {
+                "key": f"zone_control_{self._branch_id}",
+                "name": f"{(zone.get(BRANCH_NAME) or 'Zone').strip()} Zone Control",
+                "icon": "mdi:pump",
+            },
+        )
+        self._attr_translation_key = None
+
+    def _released(self) -> list[str]:
+        return list((self._entry.options or {}).get(OPT_BRANCHES_RELEASED) or [])
+
+    @property
+    def is_on(self) -> bool:
+        return self._branch_id not in self._released()
+
+    async def _set(self, value: bool) -> None:
+        released = [b for b in self._released() if b != self._branch_id]
+        if not value:
+            released.append(self._branch_id)
+        new_options = dict(self._entry.options or {})
+        new_options[OPT_BRANCHES_RELEASED] = released
         self.hass.config_entries.async_update_entry(self._entry, options=new_options)
