@@ -13,16 +13,23 @@ power level and an on/off state:
     power    = round(clamped * 99 + 1)
     switch   = OFF if max_diff < 0 else ON
 
-With "Boiler PI" on, an integral is added to that power by day:
+With "Boiler PI" on, an integral is added to that power:
 
-    integral += PI_KI * max_diff * minutes      (day, boiler on, not saturated)
+    integral += PI_KI * max_diff * minutes      (day or night, boiler on,
+                                                 not saturated)
     power     = clamp(round(clamped * 99 + 1 + integral), 1, 100)
 
 The proportional part alone holds power only while a room stays short of its
 target, so the house settled a fixed distance below it -- 0.5 to 1 C on frosty
-days. The integral removes that offset without an outdoor sensor. Overnight it
-is frozen and left out, so the set-back works as before; in the morning it comes
-back with the value that held the house the day before. It survives restarts.
+days. The integral removes that offset without an outdoor sensor.
+
+It is applied in every phase but learns only in the settled ones. During a
+transition the target moves, so the shortfall says nothing about the power the
+house needs: the morning ramp would wind it up by tens of percent. The evening
+set-back is not disturbed by it either -- while every room is above its night
+target the boiler is switched off altogether and nothing is learned; once the
+rooms reach it, the integral holds them there instead of letting them sag a
+degree below. It survives restarts.
 
 Earlier versions read a separate list of room sensors of their own. That list
 duplicated what the climate entities already knew, and comparing against the
@@ -52,15 +59,15 @@ from .const import (
     OPT_BOILER_SUMMER,
     OPT_BOILER_SWITCH_ENTITY,
     PHASE_DAY,
-    PHASE_TRANSITION_TO_DAY,
+    PHASE_NIGHT,
     PI_INTEGRAL_MAX,
     PI_INTEGRAL_MIN,
     PI_KI,
     PI_MAX_STEP_MIN,
 )
 
-# Phases in which the integral is applied; it also learns only in PHASE_DAY.
-_PI_PHASES = (PHASE_DAY, PHASE_TRANSITION_TO_DAY)
+# Phases in which the integral learns; it is applied in all of them.
+_PI_LEARN_PHASES = (PHASE_DAY, PHASE_NIGHT)
 _STORE_VERSION = 1
 _SAVE_DELAY_S = 60
 
@@ -117,10 +124,7 @@ class BoilerController:
                 self._integral = 0.0          # off means plain P, from scratch
                 self._save()
             return 0.0
-        if phase not in _PI_PHASES:
-            return 0.0                        # night: frozen and left out
-
-        if phase == PHASE_DAY and boiler_on and minutes > 0:
+        if phase in _PI_LEARN_PHASES and boiler_on and minutes > 0:
             err = max(-1.0, min(1.0, max_diff))
             total = base_power + self._integral
             # Anti-windup: no further push into a limit already reached.

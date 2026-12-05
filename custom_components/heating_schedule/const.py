@@ -133,9 +133,9 @@ BOILER_POWER_MAX = 100
 # part alone needs a lasting shortfall to hold any power: at -6 C outside the
 # house wants ~77 %, which it only got with a room 0.77 C short of its target.
 # The integral learns that power instead. Rate: % per (C x minute) -- a 0.5 C
-# shortfall adds 30 % an hour. It runs only by day with the boiler on and is
-# frozen overnight, so the night set-back still lets the house coast, and the
-# morning starts from the power that held the house the day before.
+# shortfall adds 30 % an hour. It is applied in every phase and learns by day
+# and by night with the boiler on; it is frozen through the transitions, whose
+# moving target would wind it up.
 PI_KI = 1.0
 PI_INTEGRAL_MIN = -50.0
 PI_INTEGRAL_MAX = 90.0

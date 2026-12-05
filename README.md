@@ -141,13 +141,17 @@ short of its target, so on a frosty day the house settles a fixed distance below
 it: at −6 °C outside a house that needs ~77 % only gets it with a room 0.77 °C
 short.
 
-The **Boiler PI** switch adds an integral to that power. By day, while the boiler
-is on, it grows by 1 % per °C of shortfall per minute (0.5 °C short adds 30 % an
-hour) and shrinks the same way when the worst room is past its target, until the
+The **Boiler PI** switch adds an integral to that power. While the boiler is on
+it grows by 1 % per °C of shortfall per minute (0.5 °C short adds 30 % an hour)
+and shrinks the same way when the worst room is past its target, until the
 power that actually holds the house has been learned; no outdoor sensor is
-needed. Overnight it is frozen and left out, so the night set-back lets the
-house coast exactly as before, and the morning starts from the value that held
-the house the day before. It does not push further into 100 % or 1 %, stays
+needed. It is applied day and night but learns only in the settled day and
+night phases, never during a transition, whose moving target would wind it up.
+The night set-back still lets the house coast: while every room is above its
+night target the boiler is off altogether. Once the rooms reach it, the integral
+holds them there rather than letting them sag a degree below on a frosty night,
+and it re-learns the slightly lower night power within the hour. It does not
+push further into 100 % or 1 %, stays
 within −50…+90 %, survives restarts, and is shown by
 `sensor.*_boiler_power_integral`. Switching it off returns to the plain
 proportional level and clears it.
