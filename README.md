@@ -147,10 +147,12 @@ and shrinks the same way when the worst room is past its target, until the
 power that actually holds the house has been learned; no outdoor sensor is
 needed. It is applied day and night but learns only in the settled day and
 night phases, never during a transition, whose moving target would wind it up.
-The night set-back still lets the house coast: while every room is above its
-night target the boiler is off altogether. Once the rooms reach it, the integral
-holds them there rather than letting them sag a degree below on a frosty night,
-and it re-learns the slightly lower night power within the hour. It does not
+Within a phase it starts learning once the worst room has reached its target,
+and from then on it learns both ways -- also while the boiler is off because
+every room is too warm, so a milder day unwinds what a frosty night built up.
+The night set-back still lets the house coast: until the rooms are down at the
+night target nothing is learned. Once they are, the integral holds them there
+rather than letting them sag a degree below on a frosty night. It does not
 push further into 100 % or 1 %, stays
 within −50…+90 %, survives restarts, and is shown by
 `sensor.*_boiler_power_integral`. Switching it off returns to the plain

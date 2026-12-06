@@ -15,8 +15,9 @@ power level and an on/off state:
 
 With "Boiler PI" on, an integral is added to that power:
 
-    integral += PI_KI * max_diff * minutes      (day or night, boiler on,
-                                                 not saturated)
+    integral += PI_KI * max_diff * minutes      (day or night, once the rooms
+                                                 have reached the target, not
+                                                 saturated)
     power     = clamp(round(clamped * 99 + 1 + integral), 1, 100)
 
 The proportional part alone holds power only while a room stays short of its
@@ -25,11 +26,16 @@ days. The integral removes that offset without an outdoor sensor.
 
 It is applied in every phase but learns only in the settled ones. During a
 transition the target moves, so the shortfall says nothing about the power the
-house needs: the morning ramp would wind it up by tens of percent. The evening
-set-back is not disturbed by it either -- while every room is above its night
-target the boiler is switched off altogether and nothing is learned; once the
-rooms reach it, the integral holds them there instead of letting them sag a
-degree below. It survives restarts.
+house needs: the morning ramp would wind it up by tens of percent.
+
+Within a settled phase it learns both ways, but only from the moment the worst
+room first reaches the target. The boiler is switched off as soon as every room
+is above its target, so learning only while it runs (0.12.0/0.12.1) meant the
+integral could only grow: on a milder day the boiler then came on at the power
+of the coldest night. Now a house that is too warm unwinds it, boiler off or
+not. The wait for the target keeps the evening set-back from wiping it: while
+the house coasts down to the night target it is above it on purpose. It
+survives restarts.
 
 Earlier versions read a separate list of room sensors of their own. That list
 duplicated what the climate entities already knew, and comparing against the
@@ -99,6 +105,10 @@ class BoilerController:
         self._integral = 0.0
         self._loaded = False
         self._last_eval: float | None = None  # monotonic seconds
+        # The phase the integral last saw, and whether the worst room has reached
+        # its target since that phase began (learning waits for it).
+        self._pi_phase: str | None = None
+        self._settled = False
 
     async def _async_load(self) -> None:
         if self._loaded:
@@ -124,7 +134,13 @@ class BoilerController:
                 self._integral = 0.0          # off means plain P, from scratch
                 self._save()
             return 0.0
-        if phase in _PI_LEARN_PHASES and boiler_on and minutes > 0:
+        if phase != self._pi_phase:
+            self._pi_phase = phase
+            self._settled = False
+        if max_diff >= 0:
+            self._settled = True              # the worst room is at or below target
+
+        if phase in _PI_LEARN_PHASES and self._settled and minutes > 0:
             err = max(-1.0, min(1.0, max_diff))
             total = base_power + self._integral
             # Anti-windup: no further push into a limit already reached.
