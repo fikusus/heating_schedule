@@ -32,6 +32,9 @@ OPT_BRANCHES_RELEASED = "branches_released"
 DEV_ENTITY_ID = "entity_id"
 DEV_OFFSET = "offset"
 DEV_IS_BEDROOM = "is_bedroom"
+# False: the device follows the schedule but its shortfall does not drive the boiler
+# (a small room on a head of its own, say). Missing = True.
+DEV_BOILER = "boiler_demand"
 
 ROOM_SENSOR = "sensor"
 ROOM_IS_BEDROOM = "is_bedroom"

@@ -22,6 +22,7 @@ from .const import (
     DEFAULTS,
     DEMAND_GRACE_S,
     DEV_ENTITY_ID,
+    DEV_BOILER,
     DEV_IS_BEDROOM,
     DEV_OFFSET,
     DOMAIN,
@@ -270,7 +271,9 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         if self.boiler is not None:
             boiler_state = await self.boiler.evaluate_and_apply(
-                opts, [row["diff"] for row in demand], main_phase
+                opts,
+                [row["diff"] for row in demand if row.get("boiler", True)],
+                main_phase,
             )
 
         return {
@@ -321,6 +324,7 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         target,
                         ambient,
                     )
+                    row["boiler"] = bool(dev.get(DEV_BOILER, True))
                     self._last_rows[entity_id] = (now, row)
                     demand.append(row)
                 else:

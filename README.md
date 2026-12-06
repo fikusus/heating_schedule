@@ -39,8 +39,10 @@ configured afterwards through **Configure**:
 
 - **Globals** — day/night temperatures, bedroom night temperature, switch-over
   times and transition duration.
-- **Devices** — the `climate` entities to drive, each with its own offset and a
-  "bedroom" flag that selects the bedroom schedule.
+- **Devices** — the `climate` entities to drive, each with its own offset, a
+  "bedroom" flag that selects the bedroom schedule, and "counts for the boiler
+  power" (on by default; off = the device follows the schedule, but its shortfall
+  does not raise the boiler — a small room on a head of its own, say).
 - **Zones** — heating branches with a valve and pump, or sensor-only zones.
   Each carries its own sensors, offset and bedroom flag.
 - **Boiler** — the power and switch entities, any pumps that follow the

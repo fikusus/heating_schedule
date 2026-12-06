@@ -47,7 +47,8 @@
         "data": {
           "entity_id": "Климат-сущность",
           "offset": "Оффсет (°C)",
-          "is_bedroom": "Спальня"
+          "is_bedroom": "Спальня",
+          "boiler_demand": "Учитывать в мощности котла"
         }
       },
       "edit_devices": {
@@ -63,7 +64,8 @@
         "data": {
           "offset": "Оффсет (°C)",
           "is_bedroom": "Спальня",
-          "remove": "Удалить устройство"
+          "remove": "Удалить устройство",
+          "boiler_demand": "Учитывать в мощности котла"
         }
       },
       "boiler_settings": {

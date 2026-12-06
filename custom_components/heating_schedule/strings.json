@@ -47,7 +47,8 @@
         "data": {
           "entity_id": "Climate entity",
           "offset": "Offset (°C)",
-          "is_bedroom": "Bedroom"
+          "is_bedroom": "Bedroom",
+          "boiler_demand": "Counts for the boiler power"
         }
       },
       "edit_devices": {
@@ -63,7 +64,8 @@
         "data": {
           "offset": "Offset (°C)",
           "is_bedroom": "Bedroom",
-          "remove": "Remove this device"
+          "remove": "Remove this device",
+          "boiler_demand": "Counts for the boiler power"
         }
       },
       "boiler_settings": {
