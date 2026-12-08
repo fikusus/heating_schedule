@@ -91,6 +91,15 @@ SENSOR_SPECS: list[dict[str, Any]] = [
         "data_path": ("boiler", "integral"),
         "kind": "power",
     },
+    {
+        # The worst shortfall averaged over the last hour: what the integral
+        # learns from. Empty for 20 min after a restart or a phase change.
+        "key": "boiler_max_diff_avg",
+        "name": "Boiler Max Diff Hour Average",
+        "icon": "mdi:thermometer-lines",
+        "data_path": ("boiler", "max_diff_avg"),
+        "kind": "temperature",
+    },
 ]
 
 

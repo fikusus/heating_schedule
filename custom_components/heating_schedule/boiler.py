@@ -15,7 +15,7 @@ power level and an on/off state:
 
 With "Boiler PI" on, an integral is added to that power:
 
-    integral += PI_KI * max_diff * minutes      (day or night, once the rooms
+    integral += PI_KI * avg_max_diff * minutes  (day or night, once the rooms
                                                  have reached the target, not
                                                  saturated)
     power     = clamp(round(clamped * 99 + 1 + integral), 1, 100)
@@ -37,6 +37,15 @@ not. The wait for the target keeps the evening set-back from wiping it: while
 the house coasts down to the night target it is above it on purpose. It
 survives restarts.
 
+It learns from the worst shortfall averaged over the last hour (0.12.5), not
+from its instant value. Every room swings around its own target, and with five
+or six rooms one of them is nearly always at the bottom of its swing: the
+instant worst shortfall sat above zero ~96 % of a mild day while every room
+averaged on target and the heads throttled to 0-40 %, so the integral never
+unwound and the boiler stayed at 100 %. The power itself still follows the
+instant value. The average restarts with each phase and after a restart, and
+learning waits until it covers PI_AVG_MIN_FILL_MIN.
+
 Earlier versions read a separate list of room sensors of their own. That list
 duplicated what the climate entities already knew, and comparing against the
 bare schedule target meant a room's offset was ignored: a room driven to
@@ -49,6 +58,7 @@ from __future__ import annotations
 import logging
 import math
 import time
+from collections import deque
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -66,6 +76,8 @@ from .const import (
     OPT_BOILER_SWITCH_ENTITY,
     PHASE_DAY,
     PHASE_NIGHT,
+    PI_AVG_MIN_FILL_MIN,
+    PI_AVG_WINDOW_MIN,
     PI_INTEGRAL_MAX,
     PI_INTEGRAL_MIN,
     PI_KI,
@@ -109,6 +121,26 @@ class BoilerController:
         # its target since that phase began (learning waits for it).
         self._pi_phase: str | None = None
         self._settled = False
+        # Worst shortfall history for the averaged learning signal:
+        # (end of interval, value held over it, interval length in minutes).
+        self._hist: deque[tuple[float, float, float]] = deque()
+        self._prev_diff: float | None = None
+        self._avg_diff: float | None = None
+
+    def _average(self, now: float, minutes: float, max_diff: float) -> float | None:
+        """Time-weighted worst shortfall over the window; None while too short."""
+        if self._prev_diff is not None and minutes > 0:
+            self._hist.append(
+                (now, self._prev_diff, min(minutes, PI_MAX_STEP_MIN))
+            )
+        self._prev_diff = max_diff
+        while self._hist and self._hist[0][0] < now - PI_AVG_WINDOW_MIN * 60:
+            self._hist.popleft()
+        fill = sum(w for _, _, w in self._hist)
+        if fill <= 0:
+            return None
+        avg = sum(v * w for _, v, w in self._hist) / fill
+        return avg if fill >= PI_AVG_MIN_FILL_MIN else None
 
     async def _async_load(self) -> None:
         if self._loaded:
@@ -137,11 +169,18 @@ class BoilerController:
         if phase != self._pi_phase:
             self._pi_phase = phase
             self._settled = False
+            self._hist.clear()                # a new target: old shortfalls mean nothing
+            self._prev_diff = None
         if max_diff >= 0:
             self._settled = True              # the worst room is at or below target
+        avg = self._average(now, minutes, max_diff)
+        self._avg_diff = avg
 
-        if phase in _PI_LEARN_PHASES and self._settled and minutes > 0:
-            err = max(-1.0, min(1.0, max_diff))
+        if (
+            phase in _PI_LEARN_PHASES and self._settled and minutes > 0
+            and avg is not None
+        ):
+            err = max(-1.0, min(1.0, avg))
             total = base_power + self._integral
             # Anti-windup: no further push into a limit already reached.
             if not ((err > 0 and total >= 100) or (err < 0 and total <= 1)):
@@ -223,6 +262,9 @@ class BoilerController:
             "max_diff": max_diff,
             "power": power,
             "integral": round(self._integral, 1),
+            "max_diff_avg": (
+                None if self._avg_diff is None else round(self._avg_diff, 2)
+            ),
             "switch": switch_target,
             "keep_on": keep_on,
             "rooms": len(shortfalls),

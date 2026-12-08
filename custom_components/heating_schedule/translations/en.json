@@ -206,6 +206,9 @@
       "boiler_power_target": {
         "name": "Boiler Power Target"
       },
+      "boiler_max_diff_avg": {
+        "name": "Boiler Max Diff Hour Average"
+      },
       "boiler_integral": {
         "name": "Boiler Power Integral"
       }

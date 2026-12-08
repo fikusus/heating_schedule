@@ -206,6 +206,9 @@
       "boiler_power_target": {
         "name": "Котёл: целевая мощность"
       },
+      "boiler_max_diff_avg": {
+        "name": "Котёл: макс. дифференц, среднее за час"
+      },
       "boiler_integral": {
         "name": "Котёл: интегральная добавка"
       }

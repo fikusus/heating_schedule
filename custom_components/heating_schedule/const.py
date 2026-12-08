@@ -148,7 +148,15 @@ BOILER_POWER_MAX = 100
 PI_KI = 1.0
 PI_INTEGRAL_MIN = -50.0
 PI_INTEGRAL_MAX = 90.0
-PI_MAX_STEP_MIN = 10.0   # a longer gap between evaluations counts as this much
+PI_MAX_STEP_MIN = 10.0
+# The integral learns from the worst shortfall averaged over this window, not
+# from its instant value: with several rooms each swinging around its target,
+# one of them is nearly always in a trough, so the instant max is above zero
+# almost all the time even when every room averages on target, and the
+# integral could never unwind (2026-12-08: <0 only 4 % of a mild day).
+PI_AVG_WINDOW_MIN = 60.0
+# No learning until the window holds this much (after a restart or a phase change).
+PI_AVG_MIN_FILL_MIN = 20.0   # a longer gap between evaluations counts as this much
 
 DEVICE_NAME = "Heating Schedule"
 DEVICE_MANUFACTURER = "heating_schedule"
