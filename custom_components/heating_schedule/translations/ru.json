@@ -157,6 +157,9 @@
       "bedroom_night_temp": {
         "name": "Температура ночью (спальня)"
       },
+      "boiler_pi_band": {
+        "name": "Котёл: допуск недогрева (PI)"
+      },
       "transition_duration_min": {
         "name": "Длительность перехода"
       }

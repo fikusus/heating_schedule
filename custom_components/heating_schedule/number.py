@@ -25,7 +25,9 @@ from .const import (
     OFFSET_MAX,
     OFFSET_MIN,
     OFFSET_STEP,
+    DEFAULTS,
     OPT_BED_NIGHT_TEMP,
+    OPT_BOILER_PI_BAND,
     OPT_DAY_TEMP,
     OPT_DEVICES,
     OPT_NIGHT_TEMP,
@@ -72,6 +74,15 @@ GLOBAL_NUMBERS: list[dict[str, Any]] = [
         "step": DURATION_STEP,
         "unit": UnitOfTime.MINUTES,
         "icon": "mdi:transition",
+    },
+    {
+        "key": OPT_BOILER_PI_BAND,
+        "name": "Boiler PI Tolerance",
+        "min": 0.0,
+        "max": 1.0,
+        "step": 0.05,
+        "unit": UnitOfTemperature.CELSIUS,
+        "icon": "mdi:arrow-collapse-vertical",
     },
 ]
 
@@ -143,7 +154,7 @@ class GlobalOptionNumber(_OptionNumberBase):
 
     @property
     def native_value(self) -> float | None:
-        v = self._entry.options.get(self._key)
+        v = self._entry.options.get(self._key, DEFAULTS.get(self._key))
         return None if v is None else float(v)
 
     async def async_set_native_value(self, value: float) -> None:

@@ -157,6 +157,9 @@
       "bedroom_night_temp": {
         "name": "Bedroom Night Temp"
       },
+      "boiler_pi_band": {
+        "name": "Boiler PI tolerance"
+      },
       "transition_duration_min": {
         "name": "Transition Duration"
       }

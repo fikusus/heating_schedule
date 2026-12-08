@@ -15,7 +15,8 @@ power level and an on/off state:
 
 With "Boiler PI" on, an integral is added to that power:
 
-    integral += PI_KI * avg_max_diff * minutes  (day or night, once the rooms
+    integral += PI_KI * (avg_max_diff - band) * minutes
+                                                (day or night, once the rooms
                                                  have reached the target, not
                                                  saturated)
     power     = clamp(round(clamped * 99 + 1 + integral), 1, 100)
@@ -46,6 +47,14 @@ unwound and the boiler stayed at 100 %. The power itself still follows the
 instant value. The average restarts with each phase and after a restart, and
 learning waits until it covers PI_AVG_MIN_FILL_MIN.
 
+The average alone did not unwind it either (0.12.5): it stayed near +0.2,
+because at every moment some room is at the bottom of its swing. Room
+temperatures cannot show surplus heat while the heads throttle it away; only
+accepting a little shortfall and seeing whether it grows can. So the integral
+learns from that average minus a tolerance, "Boiler PI Tolerance" (0.25 C by
+default, a little over the zone pumps' 0.2 C hysteresis): within it the power
+is slowly taken down, past it put back.
+
 Earlier versions read a separate list of room sensors of their own. That list
 duplicated what the climate entities already knew, and comparing against the
 bare schedule target meant a room's offset was ignored: a room driven to
@@ -70,6 +79,7 @@ from .const import (
     OPT_BOILER_ENABLED,
     OPT_BOILER_KEEP_ON,
     OPT_BOILER_PI,
+    OPT_BOILER_PI_BAND,
     OPT_BOILER_POWER_ENTITY,
     OPT_BOILER_PUMPS,
     OPT_BOILER_SUMMER,
@@ -180,7 +190,11 @@ class BoilerController:
             phase in _PI_LEARN_PHASES and self._settled and minutes > 0
             and avg is not None
         ):
-            err = max(-1.0, min(1.0, avg))
+            try:
+                band = float(opts.get(OPT_BOILER_PI_BAND, 0.25))
+            except (TypeError, ValueError):
+                band = 0.25
+            err = max(-1.0, min(1.0, avg - band))
             total = base_power + self._integral
             # Anti-windup: no further push into a limit already reached.
             if not ((err > 0 and total >= 100) or (err < 0 and total <= 1)):

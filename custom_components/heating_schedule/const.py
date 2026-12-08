@@ -24,6 +24,12 @@ OPT_BOILER_SUMMER = "boiler_summer_mode"
 OPT_BOILER_KEEP_ON = "boiler_keep_on"
 OPT_BOILER_HEADS = "boiler_heads"
 OPT_BOILER_PI = "boiler_pi"
+# How far below its target the worst room may sit (hour average) before the
+# integral counts it as short of heat. Rooms swing around their targets (heads,
+# zone pumps with a 0.2 C hysteresis), so the worst one is always a little
+# short; without this the integral only ever grew and pinned the boiler at 100 %
+# while the heads were throttling the surplus away.
+OPT_BOILER_PI_BAND = "boiler_pi_band"
 # Ids of the branches whose hardware the schedule has let go of: such a branch
 # runs as if it had no zone control at all, its pump following the boiler.
 # Kept apart from OPT_BRANCHES so that flipping it does not rebuild anything.
@@ -94,6 +100,7 @@ DEFAULTS: dict = {
     OPT_BOILER_KEEP_ON: False,
     OPT_BOILER_HEADS: [],
     OPT_BOILER_PI: False,
+    OPT_BOILER_PI_BAND: 0.25,
     OPT_BRANCHES_RELEASED: [],
 }
 
