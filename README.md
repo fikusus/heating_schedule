@@ -42,7 +42,11 @@ configured afterwards through **Configure**:
 - **Devices** — the `climate` entities to drive, each with its own offset, a
   "bedroom" flag that selects the bedroom schedule, and "counts for the boiler
   power" (on by default; off = the device follows the schedule, but its shortfall
-  does not raise the boiler — a small room on a head of its own, say).
+  does not raise the boiler — a small room on a head of its own, say), and
+  "offset counts for the boiler power" (on by default; off = the head gets the
+  offset, the boiler measures the room against the bare schedule target — for a
+  head that regulates by itself and only reaches its set point from below, like
+  Aqara E1: an offset lifts its swing around the real target).
 - **Zones** — heating branches with a valve and pump, or sensor-only zones.
   Each carries its own sensors, offset and bedroom flag.
 - **Boiler** — the power and switch entities, any pumps that follow the

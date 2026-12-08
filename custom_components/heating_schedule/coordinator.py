@@ -23,6 +23,7 @@ from .const import (
     DEMAND_GRACE_S,
     DEV_ENTITY_ID,
     DEV_BOILER,
+    DEV_BOILER_OFFSET,
     DEV_IS_BEDROOM,
     DEV_OFFSET,
     DOMAIN,
@@ -295,7 +296,8 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         The shortfall is measured against the target the device is actually
         driven to, offset included, so a room deliberately kept warmer is not
-        assessed as if it were not.
+        assessed as if it were not -- unless the device says its offset is
+        only there to centre a head's own swing, then against the bare target.
         """
         summer = bool(opts.get(OPT_BOILER_SUMMER, False))
         demand: list[dict[str, Any]] = []
@@ -321,7 +323,9 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     row = _demand_row(
                         entity_id,
                         state.attributes.get("friendly_name") or entity_id,
-                        target,
+                        target
+                        if dev.get(DEV_BOILER_OFFSET, True)
+                        else base,
                         ambient,
                     )
                     row["boiler"] = bool(dev.get(DEV_BOILER, True))

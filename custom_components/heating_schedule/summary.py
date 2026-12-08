@@ -27,6 +27,8 @@ from .const import (
     DEFAULTS,
     DEV_ENTITY_ID,
     DEV_IS_BEDROOM,
+    DEV_BOILER,
+    DEV_BOILER_OFFSET,
     DEV_OFFSET,
     OPT_BED_DAY_TO_NIGHT,
     OPT_BED_NIGHT_TEMP,
@@ -147,6 +149,10 @@ def _devices_section(opts: dict[str, Any]) -> list[str]:
             offset = _DASH
         if dev.get(DEV_IS_BEDROOM):
             offset += ", bedroom"
+        if not dev.get(DEV_BOILER, True):
+            offset += ", not for the boiler"
+        elif not dev.get(DEV_BOILER_OFFSET, True):
+            offset += ", boiler without offset"
         lines.append(_row(_entity(dev.get(DEV_ENTITY_ID)), offset))
     lines.append("")
     return lines

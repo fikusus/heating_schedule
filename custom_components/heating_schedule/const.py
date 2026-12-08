@@ -35,6 +35,11 @@ DEV_IS_BEDROOM = "is_bedroom"
 # False: the device follows the schedule but its shortfall does not drive the boiler
 # (a small room on a head of its own, say). Missing = True.
 DEV_BOILER = "boiler_demand"
+# False: the boiler measures the room's shortfall against the schedule target,
+# offset left out. For a head that regulates on its own and only ever reaches
+# its set point from below (Aqara E1): an offset lifts its swing up around the
+# real target while the boiler still sees the real target. Missing = True.
+DEV_BOILER_OFFSET = "boiler_offset"
 
 ROOM_SENSOR = "sensor"
 ROOM_IS_BEDROOM = "is_bedroom"

@@ -42,6 +42,7 @@ from .const import (
     DEFAULT_TRAVEL_S,
     DEV_ENTITY_ID,
     DEV_BOILER,
+    DEV_BOILER_OFFSET,
     DEV_IS_BEDROOM,
     DEV_OFFSET,
     DOMAIN,
@@ -363,6 +364,9 @@ class HeatingScheduleOptionsFlow(OptionsFlow):
                     DEV_OFFSET: float(user_input[DEV_OFFSET]),
                     DEV_IS_BEDROOM: bool(user_input[DEV_IS_BEDROOM]),
                     DEV_BOILER: bool(user_input.get(DEV_BOILER, True)),
+                    DEV_BOILER_OFFSET: bool(
+                        user_input.get(DEV_BOILER_OFFSET, True)
+                    ),
                 }
             )
             self._draft[OPT_DEVICES] = existing
@@ -376,6 +380,7 @@ class HeatingScheduleOptionsFlow(OptionsFlow):
                 vol.Required(DEV_OFFSET, default=0.0): _offset_selector(),
                 vol.Required(DEV_IS_BEDROOM, default=False): BooleanSelector(),
                 vol.Required(DEV_BOILER, default=True): BooleanSelector(),
+                vol.Required(DEV_BOILER_OFFSET, default=True): BooleanSelector(),
             }
         )
         return self.async_show_form(step_id="add_device", data_schema=schema)
@@ -400,7 +405,8 @@ class HeatingScheduleOptionsFlow(OptionsFlow):
                     f"{d[DEV_ENTITY_ID]} "
                     f"(offset {d.get(DEV_OFFSET, 0):+.1f}°C"
                     f"{', bedroom' if d.get(DEV_IS_BEDROOM) else ''}"
-                    f"{'' if d.get(DEV_BOILER, True) else ', not for the boiler'})"
+                    f"{'' if d.get(DEV_BOILER, True) else ', not for the boiler'}"
+                    f"{'' if d.get(DEV_BOILER_OFFSET, True) else ', boiler without offset'})"
                 ),
             }
             for d in devices
@@ -439,6 +445,9 @@ class HeatingScheduleOptionsFlow(OptionsFlow):
                 current[DEV_OFFSET] = float(user_input[DEV_OFFSET])
                 current[DEV_IS_BEDROOM] = bool(user_input[DEV_IS_BEDROOM])
                 current[DEV_BOILER] = bool(user_input.get(DEV_BOILER, True))
+                current[DEV_BOILER_OFFSET] = bool(
+                    user_input.get(DEV_BOILER_OFFSET, True)
+                )
             return await self._async_save_and_finish()
 
         schema = vol.Schema(
@@ -451,6 +460,9 @@ class HeatingScheduleOptionsFlow(OptionsFlow):
                 ): BooleanSelector(),
                 vol.Required(
                     DEV_BOILER, default=current.get(DEV_BOILER, True)
+                ): BooleanSelector(),
+                vol.Required(
+                    DEV_BOILER_OFFSET, default=current.get(DEV_BOILER_OFFSET, True)
                 ): BooleanSelector(),
                 vol.Optional("remove", default=False): BooleanSelector(),
             }
