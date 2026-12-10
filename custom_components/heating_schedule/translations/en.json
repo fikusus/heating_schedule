@@ -102,7 +102,9 @@
           "pump": "Pump switch",
           "hysteresis": "Hysteresis (°C)",
           "actuator_travel_s": "Actuator travel time (s)",
-          "min_cycle_s": "Minimum pump restart interval (s)"
+          "min_cycle_s": "Minimum pump restart interval (s)",
+          "lead_min": "Anticipation (min, 0 = off)",
+          "min_run_s": "Minimum on/off time of the zone (s)"
         }
       },
       "edit_branches": {
@@ -122,6 +124,8 @@
           "hysteresis": "Hysteresis (°C)",
           "actuator_travel_s": "Actuator travel time (s)",
           "min_cycle_s": "Minimum pump restart interval (s)",
+          "lead_min": "Anticipation (min, 0 = off)",
+          "min_run_s": "Minimum on/off time of the zone (s)",
           "remove": "Remove branch"
         }
       },

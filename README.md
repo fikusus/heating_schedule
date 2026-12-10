@@ -103,6 +103,19 @@ motorised one) and a minimum interval between pump starts, which guards against
 short cycling. `hvac_action` reports `preheating` while heat is wanted but the
 pump is still held back, so a waiting branch does not look idle.
 
+Two optional settings help a loop with no thermostatic heads, which keeps
+coasting for minutes after its pump starts or stops:
+
+- **Anticipation (min)**: the zone decides on where it will be that many
+  minutes ahead, from the trend of its readings over the last 15 minutes,
+  instead of where it is now. It stops before the overshoot and starts before
+  the dip. 0 (default) decides on the present reading.
+- **Minimum on/off time (s)**: how long the zone's call for heat holds before
+  it may flip back, so anticipation cannot chatter the valve. Switching the
+  zone off, summer mode and a boiler that is off still stop at once.
+
+The zone's attributes show `trend_c_per_h` and `predicted_temperature`.
+
 A branch may also have a pump and **no actuator**: a loop that heats while its
 pump runs. There is no valve to wait for, so the pump simply follows the zone's
 demand, still held to the minimum interval between starts. Such a loop needs a

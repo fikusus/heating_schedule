@@ -60,6 +60,8 @@ BRANCH_PUMP = "pump"
 BRANCH_HYSTERESIS = "hysteresis"
 BRANCH_TRAVEL_S = "actuator_travel_s"
 BRANCH_MIN_CYCLE_S = "min_cycle_s"
+BRANCH_LEAD_MIN = "lead_min"
+BRANCH_MIN_RUN_S = "min_run_s"
 
 # hass.data key suffix holding the per-branch controllers.
 DATA_BRANCHES = "branches"
@@ -123,6 +125,27 @@ MIN_CYCLE_MIN = 0
 MIN_CYCLE_MAX = 3600
 MIN_CYCLE_STEP = 30
 DEFAULT_MIN_CYCLE_S = 300
+
+# Anticipation: decide on where the zone will be in `lead` minutes, from its
+# recent trend, instead of where it is now. A loop with no heads coasts for
+# minutes after its pump stops or starts; deciding on the present reading is
+# what makes it overshoot both ways. 0 = off (decide on the present reading).
+LEAD_MIN = 0
+LEAD_MAX = 30
+LEAD_STEP = 1
+DEFAULT_LEAD_MIN = 0
+# Trend is fitted over this window of readings (plus the held reading now).
+TREND_WINDOW_S = 900
+# The anticipated change is clamped: a jumpy sensor must not flip the zone.
+LEAD_MAX_SHIFT = 0.5
+
+# Minimum time the zone's call for heat holds before it may flip back. Policy,
+# not safety: switching the zone off for summer, by hand or with the boiler
+# still stops at once. 0 = no hold.
+MIN_RUN_MIN = 0
+MIN_RUN_MAX = 3600
+MIN_RUN_STEP = 60
+DEFAULT_MIN_RUN_S = 0
 
 # The interlock is re-asserted on this interval regardless of events, so a
 # missed state update cannot leave the pump running against a closed valve.

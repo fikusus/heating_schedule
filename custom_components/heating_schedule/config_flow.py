@@ -31,14 +31,18 @@ from .const import (
     BRANCH_ACTUATOR,
     BRANCH_HYSTERESIS,
     BRANCH_ID,
+    BRANCH_LEAD_MIN,
     BRANCH_MIN_CYCLE_S,
+    BRANCH_MIN_RUN_S,
     BRANCH_NAME,
     BRANCH_PUMP,
     BRANCH_SENSORS,
     BRANCH_TRAVEL_S,
     DEFAULTS,
     DEFAULT_HYSTERESIS,
+    DEFAULT_LEAD_MIN,
     DEFAULT_MIN_CYCLE_S,
+    DEFAULT_MIN_RUN_S,
     DEFAULT_TRAVEL_S,
     DEV_ENTITY_ID,
     DEV_BOILER,
@@ -52,9 +56,15 @@ from .const import (
     HYSTERESIS_MAX,
     HYSTERESIS_MIN,
     HYSTERESIS_STEP,
+    LEAD_MAX,
+    LEAD_MIN,
+    LEAD_STEP,
     MIN_CYCLE_MAX,
     MIN_CYCLE_MIN,
     MIN_CYCLE_STEP,
+    MIN_RUN_MAX,
+    MIN_RUN_MIN,
+    MIN_RUN_STEP,
     OFFSET_MAX,
     OFFSET_MIN,
     OFFSET_STEP,
@@ -135,6 +145,18 @@ def _hysteresis_selector() -> NumberSelector:
     )
 
 
+def _lead_selector() -> NumberSelector:
+    return NumberSelector(
+        NumberSelectorConfig(
+            min=LEAD_MIN,
+            max=LEAD_MAX,
+            step=LEAD_STEP,
+            mode=NumberSelectorMode.BOX,
+            unit_of_measurement="min",
+        )
+    )
+
+
 def _seconds_selector(minimum: int, maximum: int, step: int) -> NumberSelector:
     return NumberSelector(
         NumberSelectorConfig(
@@ -185,6 +207,14 @@ def _branch_schema(
                     BRANCH_MIN_CYCLE_S,
                     default=current.get(BRANCH_MIN_CYCLE_S, DEFAULT_MIN_CYCLE_S),
                 ): _seconds_selector(MIN_CYCLE_MIN, MIN_CYCLE_MAX, MIN_CYCLE_STEP),
+                vol.Required(
+                    BRANCH_LEAD_MIN,
+                    default=current.get(BRANCH_LEAD_MIN, DEFAULT_LEAD_MIN),
+                ): _lead_selector(),
+                vol.Required(
+                    BRANCH_MIN_RUN_S,
+                    default=current.get(BRANCH_MIN_RUN_S, DEFAULT_MIN_RUN_S),
+                ): _seconds_selector(MIN_RUN_MIN, MIN_RUN_MAX, MIN_RUN_STEP),
             }
         )
     if with_remove:

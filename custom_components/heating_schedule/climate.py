@@ -19,6 +19,8 @@ controller to heat or stop, and the controller may refuse.
 
 from __future__ import annotations
 
+from collections import deque
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.components.climate import (
@@ -32,23 +34,33 @@ from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+    async_track_time_interval,
+)
 from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.util import dt as dt_util
 
 from .branch import BranchController, read_min_temperature
 from .const import (
     BRANCH_ACTUATOR,
     BRANCH_HYSTERESIS,
     BRANCH_ID,
+    BRANCH_LEAD_MIN,
+    BRANCH_MIN_RUN_S,
     BRANCH_NAME,
     BRANCH_PUMP,
     BRANCH_SENSORS,
     DATA_BRANCHES,
     DEFAULT_HYSTERESIS,
+    DEFAULT_LEAD_MIN,
+    DEFAULT_MIN_RUN_S,
     DEVICE_MANUFACTURER,
     DEVICE_MODEL,
     DEVICE_NAME,
     DOMAIN,
+    LEAD_MAX_SHIFT,
     OPT_BOILER_SUMMER,
     OPT_BOILER_SWITCH_ENTITY,
     OPT_BRANCHES,
@@ -56,6 +68,7 @@ from .const import (
     TEMP_MAX,
     TEMP_MIN,
     TEMP_STEP,
+    TREND_WINDOW_S,
 )
 
 
@@ -103,6 +116,13 @@ class HeatingZoneClimate(ClimateEntity, RestoreEntity):
         self._controller = controller
         self._demand = False
         self._call = False
+        # When the call last flipped, for the minimum on/off time.
+        self._call_since: datetime | None = None
+        self._unsub_hold = None
+        # Recent (time, reading) pairs, for the trend behind anticipation.
+        self._samples: deque[tuple[datetime, float]] = deque()
+        self._trend_per_s: float | None = None
+        self._predicted: float | None = None
         self._unsub_sensors = None
         self._attr_unique_id = f"{entry.entry_id}_branch_{self._branch_id}"
         self._attr_name = zone.get(BRANCH_NAME) or "Zone"
@@ -152,7 +172,25 @@ class HeatingZoneClimate(ClimateEntity, RestoreEntity):
                     self.hass, [boiler_switch], self._async_boiler_changed
                 )
             )
+        # Anticipation looks at the trend, which moves on with time even while
+        # the sensors are quiet; a slow tick keeps the decision current. Cheap
+        # and harmless when anticipation is off.
+        self.async_on_remove(
+            async_track_time_interval(
+                self.hass, self._async_tick, timedelta(seconds=60)
+            )
+        )
+        self.async_on_remove(self._cancel_hold)
         await self._async_control()
+
+    async def _async_tick(self, _now) -> None:
+        if self._lead_s() > 0:
+            await self._async_control_and_write()
+
+    def _cancel_hold(self) -> None:
+        if self._unsub_hold is not None:
+            self._unsub_hold()
+            self._unsub_hold = None
 
     def _released(self) -> bool:
         released = (self._entry.options or {}).get(OPT_BRANCHES_RELEASED) or []
@@ -223,6 +261,16 @@ class HeatingZoneClimate(ClimateEntity, RestoreEntity):
             "actuator": cfg.get(BRANCH_ACTUATOR),
             "pump": cfg.get(BRANCH_PUMP),
             "hysteresis": self._hysteresis(),
+            "lead_min": self._lead_s() / 60,
+            "min_run_s": self._min_run_s(),
+            "trend_c_per_h": (
+                round(self._trend_per_s * 3600, 2)
+                if self._trend_per_s is not None
+                else None
+            ),
+            "predicted_temperature": (
+                round(self._predicted, 2) if self._predicted is not None else None
+            ),
             "demand": self._demand,
             "zone_control": not self._released(),
             "summer_mode": self._summer_mode(),
@@ -236,6 +284,51 @@ class HeatingZoneClimate(ClimateEntity, RestoreEntity):
             return float(self._config().get(BRANCH_HYSTERESIS, DEFAULT_HYSTERESIS))
         except (TypeError, ValueError):
             return DEFAULT_HYSTERESIS
+
+    def _lead_s(self) -> float:
+        try:
+            return max(0.0, float(self._config().get(BRANCH_LEAD_MIN, DEFAULT_LEAD_MIN))) * 60
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _min_run_s(self) -> float:
+        try:
+            return max(0.0, float(self._config().get(BRANCH_MIN_RUN_S, DEFAULT_MIN_RUN_S)))
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _record(self, now: datetime, current: float) -> None:
+        """Keep readings for the trend; one per change, the window trimmed."""
+        if not self._samples or self._samples[-1][1] != current:
+            self._samples.append((now, current))
+        cutoff = now - timedelta(seconds=TREND_WINDOW_S)
+        # Keep one sample older than the window: it anchors the start of a
+        # slow ramp that has changed only once inside it.
+        while len(self._samples) > 2 and self._samples[1][0] <= cutoff:
+            self._samples.popleft()
+
+    def _trend(self, now: datetime, current: float) -> float | None:
+        """Least-squares slope (C/s) over the window, the held reading included.
+
+        The present reading is added at `now`: a sensor that has stopped
+        changing is a flat zone, and the slope has to fall as time passes
+        without a new step. None while there is too little to go on.
+        """
+        cutoff = now - timedelta(seconds=TREND_WINDOW_S)
+        pts = [(max(t, cutoff), v) for t, v in self._samples]
+        pts.append((now, current))
+        if len(pts) < 3:
+            return None
+        xs = [(t - now).total_seconds() for t, _ in pts]
+        if xs[-1] - xs[0] < TREND_WINDOW_S / 3:
+            return None
+        n = len(pts)
+        mx = sum(xs) / n
+        my = sum(v for _, v in pts) / n
+        sxx = sum((x - mx) ** 2 for x in xs)
+        if sxx <= 0:
+            return None
+        return sum((x - mx) * (v - my) for x, (_, v) in zip(xs, pts)) / sxx
 
     # -------------------------------------------------------------- commands
 
@@ -271,13 +364,40 @@ class HeatingZoneClimate(ClimateEntity, RestoreEntity):
             # No readable sensor, or no setpoint yet. Do not guess.
             self._call = False
         else:
+            now = dt_util.utcnow()
+            self._record(now, current)
+            lead = self._lead_s()
+            self._trend_per_s = self._trend(now, current)
+            judged = current
+            if lead > 0 and self._trend_per_s is not None:
+                shift = max(-LEAD_MAX_SHIFT, min(LEAD_MAX_SHIFT, self._trend_per_s * lead))
+                judged = current + shift
+            self._predicted = judged if lead > 0 else None
+
             half = self._hysteresis() / 2
-            diff = target - current
+            diff = target - judged
+            wanted = self._call
             if diff >= half:
-                self._call = True
+                wanted = True
             elif diff <= -half:
-                self._call = False
+                wanted = False
             # Inside the deadband the previous decision stands.
+
+            if wanted != self._call:
+                hold = self._min_run_s()
+                if self._call_since is not None and hold > 0:
+                    left = hold - (now - self._call_since).total_seconds()
+                else:
+                    left = 0
+                if left > 0:
+                    # Too soon to flip back; look again when the hold ends.
+                    if self._unsub_hold is None:
+                        self._unsub_hold = async_call_later(
+                            self.hass, left + 1, self._async_hold_over
+                        )
+                else:
+                    self._call = wanted
+                    self._call_since = now
 
         if self._attr_hvac_mode == HVACMode.OFF or self._summer_mode():
             # Summer mode pushes tracked climate devices to their max_temp so
@@ -299,6 +419,10 @@ class HeatingZoneClimate(ClimateEntity, RestoreEntity):
 
         if self._controller is not None:
             await self._controller.async_set_demand(self._demand)
+
+    async def _async_hold_over(self, _now) -> None:
+        self._unsub_hold = None
+        await self._async_control_and_write()
 
     async def _async_control_and_write(self) -> None:
         await self._async_control()
