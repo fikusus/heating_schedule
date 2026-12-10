@@ -270,6 +270,8 @@ def _branch_from_input(
         BRANCH_HYSTERESIS: base.get(BRANCH_HYSTERESIS, DEFAULT_HYSTERESIS),
         BRANCH_TRAVEL_S: base.get(BRANCH_TRAVEL_S, DEFAULT_TRAVEL_S),
         BRANCH_MIN_CYCLE_S: base.get(BRANCH_MIN_CYCLE_S, DEFAULT_MIN_CYCLE_S),
+        BRANCH_LEAD_MIN: base.get(BRANCH_LEAD_MIN, DEFAULT_LEAD_MIN),
+        BRANCH_MIN_RUN_S: base.get(BRANCH_MIN_RUN_S, DEFAULT_MIN_RUN_S),
     }
     if BRANCH_HYSTERESIS in user_input:
         zone.update(
@@ -279,6 +281,8 @@ def _branch_from_input(
                 BRANCH_HYSTERESIS: float(user_input[BRANCH_HYSTERESIS]),
                 BRANCH_TRAVEL_S: int(user_input[BRANCH_TRAVEL_S]),
                 BRANCH_MIN_CYCLE_S: int(user_input[BRANCH_MIN_CYCLE_S]),
+                BRANCH_LEAD_MIN: int(user_input.get(BRANCH_LEAD_MIN, DEFAULT_LEAD_MIN)),
+                BRANCH_MIN_RUN_S: int(user_input.get(BRANCH_MIN_RUN_S, DEFAULT_MIN_RUN_S)),
             }
         )
     return zone
