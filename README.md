@@ -221,6 +221,17 @@ gas, ~14 kW). Takes precedence over "Boiler Smart" and the PI while on.
   (only the knob can give more). A 0.14.1 state with a wound-down base is
   reseeded to 1.9 m³/h, CONT.
 
+- 0.14.3: a target change shifts each room's smoothed error by that room's
+  step, so v3 sees the new target at once instead of after 20-45 min. After a
+  drop (night setback) the burner pauses as soon as the house is 0.2 °C over
+  the new targets (12 min on at least), the base stays frozen through the
+  coast and is not taken down; any room 0.2 °C + comfort offset short right
+  now relights after the usual 15 min. The morning freeze holds until the
+  rooms arrive (after 90 min of a stalled recovery the base may only rise);
+  the shortfall emergency waits 90 min after a room's target was raised (the
+  17 °C floor always acts). The mode sensor shows v3_gas_min, v3_zone_call
+  and v3_limited.
+
 Sensors `*_boiler_v3_base`, `*_boiler_v3_gas`, `*_boiler_v3_mode` (with the
 details, the learned flow cap among them, as attributes) show what it does.
 

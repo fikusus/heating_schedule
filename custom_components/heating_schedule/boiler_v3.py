@@ -1,4 +1,4 @@
-"""Boiler algorithm v3 (0.14.0/0.14.1): a learned base load in gas units, no weather.
+"""Boiler algorithm v3 (0.14.0-0.14.3): a learned base load in gas units, no weather.
 
 Why. The burner cannot go below ~1.65 m3/h (~14 kW). In a frost the house needs
 more than that and a pause is only paid back later at high power; in a thaw it
@@ -43,6 +43,13 @@ the last hours while burning), not configured. After a gap (restart, control
 off) the averages start afresh and learning waits 10 min; the command starts
 at the base on every ignition.
 
+0.14.3: a target change is a known step in a room's error, so the room's
+average is moved by it at once instead of forgetting the old target over 20-45
+min. The freeze after a change therefore really lasts until the rooms have
+arrived, and after a drop the burner is paused as soon as the house reads 0.2
+over the new targets (no 20 min wait): coasting down is not surplus, the base
+is left alone.
+
 The gas meter never feeds the power: it also serves DHW and the cooker. It is
 only used to recognise when the boiler is not following the command (DHW draw,
 soft start) -- then learning is frozen and the command held.
@@ -81,6 +88,9 @@ GAP_S = 600.0
 EMERGENCY_DIFF = 1.0
 EMERGENCY_TEMP = 17.0
 FORCE_DIFF = 0.6
+FREEZE_S = 4 * 3600              # a target change freezes the base this long at most
+RECOVER_S = 90 * 60              # a raised target is given this long (the boost's length)
+COAST_MIN_ON_S = 720             # the burner's shortest run before a coast pause
 
 
 def pct_to_gas(p: float) -> float:
@@ -141,6 +151,8 @@ class BoilerV3:
         self._boost_until = 0.0
         self._boost_since = 0.0
         self._prev_targets: dict[str, float] = {}
+        self._raised: dict[str, float] = {}      # room -> when its target last went up
+        self._fz_short: float | None = None      # the house's shortfall a learning step ago
         self._freeze_dir = 0
         self._freeze_until = 0.0
         # Highest burning flow per wall-clock hour: the knob's cap is learned.
@@ -258,6 +270,7 @@ class BoilerV3:
             self._sat_since = None
             self._last_learn = now            # first learning step in 10 min
             self._prev_targets = {}
+            self._raised = {}
 
         if self.B is None:
             sw_on0 = self.sw == "on"
@@ -281,6 +294,15 @@ class BoilerV3:
             e = r["diff"]
             tau = TAU_ZONE_S if r.get("zone") else TAU_HEAD_S
             prev = self._ema.get(key)
+            # A changed target is a known step in this room's error: the
+            # average moves with it (it is then the average of "the present
+            # target - temperature"), nothing is left to be forgotten.
+            t_new, t_old = _f(r.get("target")), self._prev_targets.get(key)
+            if prev is not None and t_new is not None and t_old is not None:
+                if abs(t_new - t_old) >= 0.05:
+                    prev = (prev[0], prev[1] + t_new - t_old)
+                if t_new - t_old >= 0.25:
+                    self._raised[key] = now
             age = None if prev is None else now - prev[0]
             if prev is None or age > GAP_S:
                 val = e                       # back after an absence: afresh
@@ -293,6 +315,8 @@ class BoilerV3:
             if key in fresh_keys:
                 ebar.append(max(CLIP_LO, min(CLIP_HI, val)))
         E_raw = sum(ebar) / len(ebar) if ebar else 0.0
+        # Unclipped, to see whether the rooms are getting anywhere.
+        short = sum(self._ema[k][1] for k in fresh_keys) / len(fresh_keys) if fresh_keys else 0.0
         raw_now = [max(CLIP_LO, min(CLIP_HI, r["diff"])) for r in fresh]
         # The comfort offset: the house is aimed delta below its targets.
         E_now = (sum(raw_now) / len(raw_now) if raw_now else 0.0) - delta
@@ -301,10 +325,19 @@ class BoilerV3:
         R = sum((v >= 0.2) + (v >= 0.4) for v in ebar)
         hot_room = any(v >= 0.2 for v in ebar)
         force_now = any(r["diff"] >= FORCE_DIFF for r in fresh)
+        # A room short right now by what "short" means for the averages: a
+        # pause ends on it (a zone's 45 min average lags a cooling room by
+        # 0.2-0.3 C), and a coast pause does not start.
+        short_now = any(r["diff"] >= 0.2 + delta - 1e-9 for r in fresh)
         # Smoothed, so one noisy reading cannot start it; an absolute floor
         # only below a target that is not meant to be that low.
+        # (A room whose target has just been raised is far below it by
+        # decision, not by failure: the boost has it for the first 90 min.)
         emergency = any(
-            (r.get("ema") is not None and r["ema"] >= EMERGENCY_DIFF)
+            (
+                r.get("ema") is not None and r["ema"] >= EMERGENCY_DIFF
+                and now - self._raised.get(r["key"], -1e12) >= RECOVER_S
+            )
             or (
                 _f(r.get("current")) is not None and _f(r.get("target")) is not None
                 and r["current"] < min(EMERGENCY_TEMP, r["target"] - EMERGENCY_DIFF)
@@ -384,14 +417,21 @@ class BoilerV3:
         if abs(dT) >= 0.09:
             self.B = max(B_MIN, min(B_MAX, self.B + 0.08 * dT))
             self._freeze_dir = 1 if dT > 0 else -1
-            self._freeze_until = now + 4 * 3600
+            self._freeze_until = now + FREEZE_S
+            self._fz_short = None
             if dT >= 0.25 and not recent_dhw:
                 self._boost_until = now + 90 * 60
                 self._boost_since = now
             save = True
-        if self._freeze_dir and (
+        # The freeze ends when the rooms have arrived (the averages were moved
+        # with the targets, so E is already that of the new ones) or after
+        # 4 h. Up: no room may still be short. Down: not during the pause of
+        # the coast -- the base is not to be learned from a house cooling
+        # down to its new targets with the burner off.
+        coasting = self._freeze_dir < 0 and self.sw == "off"
+        if self._freeze_dir and not coasting and (
             now >= self._freeze_until
-            or (self._freeze_dir > 0 and E <= 0.05)
+            or (self._freeze_dir > 0 and E <= 0.05 and not hot_room)
             or (self._freeze_dir < 0 and E >= -0.05)
         ):
             self._freeze_dir = 0
@@ -456,7 +496,19 @@ class BoilerV3:
                     self.gmin += (0.5 if med < self.gmin else 0.15) * (med - self.gmin)
                     self.gmin = max(GMIN_LO, min(GMIN_HI, self.gmin))
                     save = save or abs(self.gmin - g0) >= 0.01
-            if learn_phase and not recent_dhw and not self._freeze_dir and not emergency:
+            # A raised target the rooms have not reached in 90 min and are
+            # no longer approaching (less than 0.03 C in 10 min): the base is
+            # too low (a frost came overnight); it may rise, not fall.
+            up_only = (
+                self._freeze_dir > 0
+                and now - (self._freeze_until - FREEZE_S) >= RECOVER_S
+                and self._fz_short is not None and short > self._fz_short - 0.03
+            )
+            self._fz_short = short
+            if (
+                learn_phase and not recent_dhw and not emergency
+                and (not self._freeze_dir or up_only)
+            ):
                 B0 = self.B
                 soft = kind == "soft"
                 # One room short while the house as a whole is warm (a sensor
@@ -501,6 +553,8 @@ class BoilerV3:
                 # has hardly been off, then the house needs more than minimum.
                 if self.mode == "pulse" and self._burn < 0.9:
                     self.B += 0.1 * (self._burn * self.gmin - self.B)
+                if up_only:
+                    self.B = max(B0, self.B)
                 self.B = max(B_MIN, min(B_MAX, self.B))
                 save = save or abs(self.B - B0) > 1e-6
 
@@ -533,7 +587,7 @@ class BoilerV3:
         elif keep_on:
             target, why = "on", "keep_on"
         elif self.sw == "off":
-            want = held >= 900 and (E >= 0.03 or hot_room or E_now >= 0.10)
+            want = held >= 900 and (E >= 0.03 or hot_room or E_now >= 0.10 or short_now)
             want = want or (force_now and held >= 480)
             if self.mode == "pulse":
                 d = max(0.05, min(1.0, self.B / self.gmin))
@@ -547,6 +601,15 @@ class BoilerV3:
             if self.mode == "pulse":
                 if held >= 720 and E <= -0.02 and not hot_room:
                     target = "off"
+            elif (
+                self._freeze_dir < 0 and held >= COAST_MIN_ON_S
+                and E_raw <= -0.2 and E_now + delta <= -0.2
+                and not hot_room and not short_now
+            ):
+                # The targets were lowered and the house is over the new ones,
+                # by its averages and right now: nothing to wait for. Not
+                # surplus -- the base stays.
+                target = "off"
             elif self._neg_since is not None and now - self._neg_since >= 1200:
                 target = "off"
                 if self._freeze_dir >= 0:     # coasting down to a lower target
