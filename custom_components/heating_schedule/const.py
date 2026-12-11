@@ -61,6 +61,9 @@ ROOM_TREND_MAX_SHIFT = 0.5
 ROOM_TREND_JUMP = 0.6          # a step larger than this is a sensor coming back
 ROOM_RISING_C_PER_H = 0.05
 ROOM_SATISFIED = 0.0           # predicted shortfall at or below this = fed
+# The mean over ~5 rooms is ~5x smaller than the worst shortfall the integral
+# was tuned on; without this it moved ~1 %/h and kept whatever it had (0.13.1).
+SMART_PI_SCALE = 5.0
 # Ids of the branches whose hardware the schedule has let go of: such a branch
 # runs as if it had no zone control at all, its pump following the boiler.
 # Kept apart from OPT_BRANCHES so that flipping it does not rebuild anything.

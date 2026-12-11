@@ -139,6 +139,7 @@ from .const import (
     PI_KI,
     PI_MAX_STEP_MIN,
     ROOM_RISING_C_PER_H,
+    SMART_PI_SCALE,
     ROOM_SATISFIED,
 )
 
@@ -332,7 +333,10 @@ class BoilerController:
                     band = float(opts.get(OPT_BOILER_PI_BAND, 0.25))
                 except (TypeError, ValueError):
                     band = 0.25
-            err = max(-1.0, min(1.0, avg - band))
+            err = avg - band
+            if signal is not None:
+                err *= SMART_PI_SCALE
+            err = max(-1.0, min(1.0, err))
             if signal is not None and not boiler_on and err > 0:
                 err = 0.0                     # a pause is meant to be short of heat
             total = base_power + self._integral
