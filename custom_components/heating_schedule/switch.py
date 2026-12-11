@@ -24,6 +24,7 @@ from .const import (
     OPT_BOILER_PI,
     OPT_BOILER_SMART,
     OPT_BOILER_SUMMER,
+    OPT_BOILER_V3,
     OPT_BRANCHES,
     OPT_BRANCHES_RELEASED,
 )
@@ -54,6 +55,11 @@ SWITCH_SPECS: list[dict[str, Any]] = [
         "key": OPT_BOILER_SMART,
         "name": "Boiler Smart",
         "icon": "mdi:brain",
+    },
+    {
+        "key": OPT_BOILER_V3,
+        "name": "Boiler v3",
+        "icon": "mdi:fire-circle",
     },
 ]
 

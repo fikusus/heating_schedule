@@ -54,6 +54,15 @@ OPT_BOILER_MEAN_BAND = "boiler_mean_band"
 # frost a pause is made up afterwards at high power (0.13.2). The boiler goes
 # off only once the computed power is down to this.
 OPT_BOILER_PAUSE_BELOW = "boiler_pause_below"
+# Algorithm v3 (0.14.0): a learned base load in gas units, signed smoothed room
+# error, CONT/PULSE modes, DHW recognised from the gas meter and the flow pipe.
+# Takes precedence over "Boiler Smart" while on.
+OPT_BOILER_V3 = "boiler_v3"
+OPT_V3_MAX_GAS = "boiler_v3_max_gas"
+OPT_V3_ZONE_FF = "boiler_v3_zone_ff"
+OPT_V3_STALE_MIN = "boiler_v3_stale_min"
+OPT_BOILER_GAS_FLOW_ENTITY = "boiler_gas_flow_entity"
+OPT_BOILER_FLOW_TEMP_ENTITY = "boiler_flow_temp_entity"
 # Zone pumps (0.13.0): flips of different zones kept apart, and a zone that was
 # heating keeps its pump a while after the schedule pauses the boiler.
 OPT_ZONE_STAGGER = "zone_pump_stagger_min"
@@ -154,6 +163,12 @@ DEFAULTS: dict = {
     OPT_BOILER_FORCE: 0.6,
     OPT_BOILER_MEAN_BAND: 0.05,
     OPT_BOILER_PAUSE_BELOW: 10,
+    OPT_BOILER_V3: False,
+    OPT_V3_MAX_GAS: 3.0,
+    OPT_V3_ZONE_FF: 0.2,
+    OPT_V3_STALE_MIN: 90,
+    OPT_BOILER_GAS_FLOW_ENTITY: None,
+    OPT_BOILER_FLOW_TEMP_ENTITY: None,
     OPT_ZONE_STAGGER: 5,
     OPT_ZONE_OVERRUN: 5,
     OPT_BRANCHES_RELEASED: [],

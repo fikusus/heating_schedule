@@ -177,6 +177,34 @@ within −50…+90 %, survives restarts, and is shown by
 `sensor.*_boiler_power_integral`. Switching it off returns to the plain
 proportional level and clears it.
 
+### Algorithm v3 (0.14.0, switch "Boiler v3")
+
+For a boiler that cannot modulate below a fixed minimum (here ~1.65 m³/h of
+gas, ~14 kW). Takes precedence over "Boiler Smart" and the PI while on.
+
+- Every room contributes its **signed** shortfall, smoothed (20 min for heads,
+  45 min for pump zones) and clipped to −0.3…+0.5 °C; their mean is `E`. A room
+  whose sensor has been silent longer than "Boiler v3 Sensor Silent" (90 min)
+  is left out.
+- A **base load** `B` in m³/h of gas is learned every 10 minutes in the day and
+  night phases: up while rooms are short and the burner runs, slowly down while
+  the house is on or above target (trim & respond). A schedule target change
+  moves it by 0.08 m³/h per °C and freezes it until the rooms get there. No
+  weather input.
+- Asked gas `u = B + clamp(E, −0.2, +0.3) + zone feed-forward (+0.5 boost)`,
+  limited to 1.65…"Boiler v3 Max Gas" and +0.15/−0.30 m³/h per minute, sent as
+  HS % through a measured gas map.
+- `B ≥ 1.05 × minimum`: **CONT**, the burner stays on. `B < 0.95 × minimum`:
+  **PULSE**, long cycles at minimum (≥ 12 min on, 15–45 min off).
+- With "Gas flow" and "Flow temperature" sensors set in the boiler settings the
+  boiler not following its command is recognised (DHW draw, soft start,
+  Heatronic's own cut-off on flow temperature): learning pauses and the command
+  is held. The gas meter never sets the power, so DHW and a cooker on the same
+  meter cannot mislead it.
+
+Sensors `*_boiler_v3_base`, `*_boiler_v3_gas`, `*_boiler_v3_mode` (with the
+details as attributes) show what it does.
+
 ### Seeing the breakdown
 
 `sensor.*_boiler_max_diff` carries the whole calculation in a `demand`

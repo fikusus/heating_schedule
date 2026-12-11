@@ -75,7 +75,9 @@
         "description": "Pick the number entity that controls boiler power (1..100) and the switch entity that turns the boiler on/off. Leave blank to skip writing to that target.",
         "data": {
           "boiler_power_entity": "Power-level number entity",
-          "boiler_switch_entity": "On/off switch entity"
+          "boiler_switch_entity": "On/off switch entity",
+          "boiler_gas_flow_entity": "Gas flow sensor (m³/h) — v3 recognises DHW draws",
+          "boiler_flow_temp_entity": "Boiler flow temperature sensor — v3"
         }
       },
       "boiler_pumps": {
@@ -208,6 +210,15 @@
       },
       "boiler_pause_below": {
         "name": "Boiler pause below"
+      },
+      "boiler_v3_max_gas": {
+        "name": "Boiler v3: maximum gas"
+      },
+      "boiler_v3_zone_ff": {
+        "name": "Boiler v3: zone pump feed-forward"
+      },
+      "boiler_v3_stale_min": {
+        "name": "Boiler v3: drop a room whose sensor is silent for"
       }
     },
     "time": {
@@ -269,6 +280,15 @@
       },
       "boiler_rooms_short": {
         "name": "Boiler rooms short"
+      },
+      "boiler_v3_base": {
+        "name": "Boiler v3: base load"
+      },
+      "boiler_v3_gas": {
+        "name": "Boiler v3: gas asked for"
+      },
+      "boiler_v3_mode": {
+        "name": "Boiler v3: mode"
       }
     },
     "switch": {
@@ -286,6 +306,9 @@
       },
       "boiler_smart": {
         "name": "Boiler smart algorithm"
+      },
+      "boiler_v3": {
+        "name": "Boiler: algorithm v3 (learned base, no weather)"
       }
     }
   }

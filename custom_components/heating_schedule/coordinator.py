@@ -36,6 +36,7 @@ from .const import (
     OPT_BOILER_LEAD,
     OPT_BOILER_SMART,
     OPT_BOILER_SUMMER,
+    OPT_BOILER_V3,
     OPT_BRANCHES,
     OPT_DAY_TEMP,
     OPT_DAY_TO_NIGHT,
@@ -246,7 +247,8 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def _async_tick(self, _now) -> None:
-        if self._opts().get(OPT_BOILER_SMART):
+        opts = self._opts()
+        if opts.get(OPT_BOILER_SMART) or opts.get(OPT_BOILER_V3):
             self.hass.async_create_task(self.async_request_refresh())
 
     @callback
@@ -373,6 +375,7 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         ambient,
                     )
                     row["boiler"] = bool(dev.get(DEV_BOILER, True))
+                    self._add_source_info(row, state)
                     self._add_prediction(entity_id, row, ambient, now, opts)
                     self._last_rows[entity_id] = (now, row)
                     demand.append(row)
@@ -433,6 +436,31 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             shift = max(-ROOM_TREND_MAX_SHIFT, min(ROOM_TREND_MAX_SHIFT, slope * lead_s))
         row["trend"] = None if slope is None else round(slope * 3600, 2)
         row["pred"] = round(row["diff"] - shift, 2)
+
+    def _add_source_info(self, row: dict[str, Any], state) -> None:
+        """Zone or head, its pump, and how long its sensor has been silent.
+
+        A zone of this integration carries its pump and sensors in its
+        attributes. The age is that of the reading behind the temperature:
+        a Zigbee sensor that drops off the network keeps its last value, and
+        the room would look steady for hours (the bedroom, 2026-12-11 night).
+        """
+        attrs = state.attributes
+        now = dt_util.utcnow()
+        is_zone = "hysteresis" in attrs and "sensors" in attrs
+        row["zone"] = bool(is_zone and attrs.get("pump"))
+        row["pump_on"] = row["zone"] and attrs.get("hvac_action") == "heating"
+        sources = [state]
+        if is_zone:
+            sources = [
+                st for st in (self.hass.states.get(e) for e in attrs.get("sensors") or [])
+                if st is not None and st.state not in _UNUSABLE
+            ]
+        ages = [
+            (now - (getattr(st, "last_reported", None) or st.last_updated)).total_seconds()
+            for st in sources
+        ]
+        row["age_s"] = round(max(ages)) if ages else None
 
     def _keep_last_row(
         self,

@@ -90,6 +90,10 @@ the coordinator), and:
 Between the two conditions the boiler keeps its state: once started it runs
 until the rooms are fed. The minimum on/off times of 0.12.9 still apply.
 
+Algorithm v3 (0.14.0, switch "Boiler v3") replaces both while on: a base
+load learned in gas units, no rectified mean, long cycles at minimum only when
+the house needs less than the burner's minimum. See boiler_v3.py.
+
 Earlier versions read a separate list of room sensors of their own. That list
 duplicated what the climate entities already knew, and comparing against the
 bare schedule target meant a room's offset was ignored: a room driven to
@@ -133,6 +137,12 @@ from .const import (
     OPT_BOILER_PUMPS,
     OPT_BOILER_SUMMER,
     OPT_BOILER_SWITCH_ENTITY,
+    OPT_BOILER_FLOW_TEMP_ENTITY,
+    OPT_BOILER_GAS_FLOW_ENTITY,
+    OPT_BOILER_V3,
+    OPT_V3_MAX_GAS,
+    OPT_V3_STALE_MIN,
+    OPT_V3_ZONE_FF,
     PHASE_DAY,
     PHASE_NIGHT,
     PI_AVG_MIN_FILL_MIN,
@@ -145,6 +155,7 @@ from .const import (
     SMART_PI_SCALE,
     ROOM_SATISFIED,
 )
+from .boiler_v3 import BoilerV3
 
 # Phases in which the integral learns; it is applied in all of them.
 _PI_LEARN_PHASES = (PHASE_DAY, PHASE_NIGHT)
@@ -193,6 +204,7 @@ class BoilerController:
         self._sw: str | None = None
         self._sw_since = 0.0
         self._hold_left_s = 0.0
+        self._v3 = BoilerV3()
 
     @staticmethod
     def _opt_float(opts: dict[str, Any], key: str, default: float) -> float:
@@ -303,6 +315,7 @@ class BoilerController:
             self._integral = float(data.get("integral", 0.0))
         except (TypeError, ValueError):
             self._integral = 0.0
+        self._v3.load(data.get("v3"))
 
     def _pi(
         self, opts: dict[str, Any], phase: str | None, max_diff: float,
@@ -358,7 +371,11 @@ class BoilerController:
 
     def _save(self) -> None:
         self._store.async_delay_save(
-            lambda: {"integral": round(self._integral, 2)}, _SAVE_DELAY_S
+            lambda: {
+                "integral": round(self._integral, 2),
+                "v3": self._v3.dump(),
+            },
+            _SAVE_DELAY_S,
         )
 
     @property
@@ -402,11 +419,14 @@ class BoilerController:
         base_power = clamped * 99 + 1
 
         keep_on = bool(opts.get(OPT_BOILER_KEEP_ON, False))
+        await self._async_load()
+        if opts.get(OPT_BOILER_V3, False) and rows:
+            return await self._evaluate_v3(opts, rows, phase, keep_on, max_diff)
+        self._v3.sw = None                    # v3 starts afresh when switched on
         smart_rows = [r for r in rows or [] if r.get("pred") is not None]
         smart = bool(opts.get(OPT_BOILER_SMART, False)) and bool(smart_rows)
         mean: float | None = None
         short: int | None = None
-        await self._async_load()
         if smart:
             switch_target, mean, short = self._decide_smart(
                 opts, smart_rows, keep_on,
@@ -459,6 +479,56 @@ class BoilerController:
             "rooms_short": short,
             "rooms": len(shortfalls),
             "active": True,
+        }
+
+    def _read_float(self, entity_id: str | None) -> float | None:
+        if not entity_id:
+            return None
+        state = self.hass.states.get(entity_id)
+        if state is None:
+            return None
+        try:
+            v = float(state.state)
+        except (TypeError, ValueError):
+            return None
+        return v if math.isfinite(v) else None
+
+    async def _evaluate_v3(
+        self, opts: dict[str, Any], rows: list[dict[str, Any]],
+        phase: str | None, keep_on: bool, max_diff: float,
+    ) -> dict[str, Any]:
+        """Algorithm v3: see boiler_v3.py."""
+        f = self._opt_float
+        self._sw = None                       # the other algorithms start afresh
+        switch_target, power, changed = self._v3.step(
+            rows,
+            phase,
+            phase in _PI_LEARN_PHASES,
+            self._read_float(opts.get(OPT_BOILER_GAS_FLOW_ENTITY)),
+            self._read_float(opts.get(OPT_BOILER_FLOW_TEMP_ENTITY)),
+            keep_on,
+            f(opts, OPT_V3_MAX_GAS, 3.0),
+            f(opts, OPT_V3_ZONE_FF, 0.2),
+            f(opts, OPT_V3_STALE_MIN, 90) * 60,
+        )
+        if changed:
+            self._save()
+        info = self._v3.info
+        self._hold_left_s = info.get("hold_min", 0) * 60
+        _LOGGER.debug("Boiler v3: %s -> %s %d%%", info, switch_target, power)
+        await self._apply_power(opts.get(OPT_BOILER_POWER_ENTITY), power)
+        await self._apply_switch(opts.get(OPT_BOILER_SWITCH_ENTITY), switch_target)
+        await self._apply_pumps(opts.get(OPT_BOILER_PUMPS) or [], switch_target)
+        return {
+            "max_diff": max_diff,
+            "power": power,
+            "integral": round(self._integral, 1),
+            "max_diff_avg": None,
+            "switch": switch_target,
+            "keep_on": keep_on,
+            "rooms": len(rows),
+            "active": True,
+            **info,
         }
 
     async def _apply_power(self, power_entity: str | None, power: int) -> None:

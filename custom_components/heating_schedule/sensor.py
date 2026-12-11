@@ -119,6 +119,35 @@ SENSOR_SPECS: list[dict[str, Any]] = [
         "kind": "temperature",
     },
     {
+        # v3: the learned base load, gas the house needs to hold its targets.
+        "key": "boiler_v3_base",
+        "name": "Boiler v3 Base",
+        "icon": "mdi:fire",
+        "data_path": ("boiler", "v3_base"),
+        "kind": "gas",
+    },
+    {
+        # v3: the gas the boiler is asked for now (sent as HS % by the map).
+        "key": "boiler_v3_gas",
+        "name": "Boiler v3 Gas",
+        "icon": "mdi:gauge",
+        "data_path": ("boiler", "v3_gas"),
+        "kind": "gas",
+    },
+    {
+        # v3: cont / pulse / pause / emergency / keep_on, with the details
+        # (zone feed-forward, boost, DHW, frozen learning) as attributes.
+        "key": "boiler_v3_mode",
+        "name": "Boiler v3 Mode",
+        "icon": "mdi:state-machine",
+        "data_path": ("boiler", "v3_mode"),
+        "kind": "text",
+        "boiler_attrs": (
+            "v3_zone_ff", "v3_boost", "v3_dhw", "v3_abnormal", "v3_frozen",
+            "v3_duty",
+        ),
+    },
+    {
         "key": "boiler_rooms_short",
         "name": "Boiler Rooms Short",
         "icon": "mdi:counter",
@@ -175,6 +204,12 @@ class HeatingScheduleSensor(
         elif spec["kind"] == "minutes":
             self._attr_state_class = SensorStateClass.MEASUREMENT
             self._attr_native_unit_of_measurement = UnitOfTime.MINUTES
+        elif spec["kind"] == "gas":
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+            self._attr_native_unit_of_measurement = "m³/h"
+            self._attr_suggested_display_precision = 2
+        elif spec["kind"] == "text":
+            pass
         elif spec["kind"] == "power":
             self._attr_state_class = SensorStateClass.MEASUREMENT
             self._attr_native_unit_of_measurement = "%"
@@ -184,6 +219,10 @@ class HeatingScheduleSensor(
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
+        battrs = self._spec.get("boiler_attrs")
+        if battrs:
+            boiler = (self.coordinator.data or {}).get("boiler") or {}
+            return {k: boiler.get(k) for k in battrs}
         key = self._spec.get("attrs")
         if not key:
             return None
