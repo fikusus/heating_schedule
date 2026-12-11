@@ -140,6 +140,7 @@ from .const import (
     OPT_BOILER_FLOW_TEMP_ENTITY,
     OPT_BOILER_GAS_FLOW_ENTITY,
     OPT_BOILER_V3,
+    OPT_V3_COMFORT,
     OPT_V3_MAX_GAS,
     OPT_V3_STALE_MIN,
     OPT_V3_ZONE_FF,
@@ -510,6 +511,7 @@ class BoilerController:
             f(opts, OPT_V3_MAX_GAS, 3.0),
             f(opts, OPT_V3_ZONE_FF, 0.2),
             f(opts, OPT_V3_STALE_MIN, 90) * 60,
+            delta=max(0.0, min(0.5, f(opts, OPT_V3_COMFORT, 0.1))),
         )
         if changed:
             self._save()

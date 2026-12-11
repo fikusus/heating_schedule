@@ -202,8 +202,15 @@ gas, ~14 kW). Takes precedence over "Boiler Smart" and the PI while on.
   is held. The gas meter never sets the power, so DHW and a cooker on the same
   meter cannot mislead it.
 
+- 0.14.1: "Boiler v3 Comfort Offset" (0.1 °C) aims the house that far below
+  its targets, so the base stops chasing one room's last 0.1 °C. The knob's
+  flow cap is learned (highest burning flow of the last 6 h less 2 K, after
+  3 burning hours; 52 °C until then) -- turning the knob needs no setting.
+  After a restart or a spell with control off the averages start afresh and
+  the first learning step waits 10 min; every ignition starts at the base.
+
 Sensors `*_boiler_v3_base`, `*_boiler_v3_gas`, `*_boiler_v3_mode` (with the
-details as attributes) show what it does.
+details, the learned flow cap among them, as attributes) show what it does.
 
 ### Seeing the breakdown
 

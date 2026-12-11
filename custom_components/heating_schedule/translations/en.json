@@ -219,6 +219,9 @@
       },
       "boiler_v3_stale_min": {
         "name": "Boiler v3: drop a room whose sensor is silent for"
+      },
+      "boiler_v3_comfort_offset": {
+        "name": "Boiler v3: aim this far below target"
       }
     },
     "time": {

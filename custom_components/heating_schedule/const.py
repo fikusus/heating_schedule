@@ -61,6 +61,8 @@ OPT_BOILER_V3 = "boiler_v3"
 OPT_V3_MAX_GAS = "boiler_v3_max_gas"
 OPT_V3_ZONE_FF = "boiler_v3_zone_ff"
 OPT_V3_STALE_MIN = "boiler_v3_stale_min"
+# 0.14.1: the house is aimed this far below its targets (°C).
+OPT_V3_COMFORT = "boiler_v3_comfort_offset"
 OPT_BOILER_GAS_FLOW_ENTITY = "boiler_gas_flow_entity"
 OPT_BOILER_FLOW_TEMP_ENTITY = "boiler_flow_temp_entity"
 # Zone pumps (0.13.0): flips of different zones kept apart, and a zone that was
@@ -167,6 +169,7 @@ DEFAULTS: dict = {
     OPT_V3_MAX_GAS: 3.0,
     OPT_V3_ZONE_FF: 0.2,
     OPT_V3_STALE_MIN: 90,
+    OPT_V3_COMFORT: 0.1,
     OPT_BOILER_GAS_FLOW_ENTITY: None,
     OPT_BOILER_FLOW_TEMP_ENTITY: None,
     OPT_ZONE_STAGGER: 5,

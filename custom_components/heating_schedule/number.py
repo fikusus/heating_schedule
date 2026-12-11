@@ -29,6 +29,7 @@ from .const import (
     OPT_BED_NIGHT_TEMP,
     OPT_BOILER_MIN_OFF,
     OPT_BOILER_PAUSE_BELOW,
+    OPT_V3_COMFORT,
     OPT_V3_MAX_GAS,
     OPT_V3_STALE_MIN,
     OPT_V3_ZONE_FF,
@@ -253,6 +254,15 @@ GLOBAL_NUMBERS: list[dict[str, Any]] = [
         "step": 5,
         "unit": UnitOfTime.MINUTES,
         "icon": "mdi:access-point-network-off",
+    },
+    {
+        "key": OPT_V3_COMFORT,
+        "name": "Boiler v3 Comfort Offset",
+        "min": 0,
+        "max": 0.3,
+        "step": 0.05,
+        "unit": UnitOfTemperature.CELSIUS,
+        "icon": "mdi:thermometer-minus",
     },
 ]
 
