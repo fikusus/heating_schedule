@@ -72,7 +72,9 @@ not burn below ~14 kW, so heat it is not asked for is heat wasted. Now every
 room is judged on where it will be in "Boiler Lead" minutes (its trend, from
 the coordinator), and:
 
-    on    -> off  when every room is predicted at its target, allowing one
+    on    -> off  (0.13.2: only once the power is down to "Boiler Pause
+                  Below", 10 %; in a frost a pause is paid back at high power)
+                  when every room is predicted at its target, allowing one
                   room still short by up to "Boiler Off Allow" if it is not
                   falling (a sensor on an outside wall that never quite gets
                   there must not hold the boiler on)
@@ -120,6 +122,7 @@ from .const import (
     OPT_BOILER_ON_MEAN,
     OPT_BOILER_ON_ROOMS,
     OPT_BOILER_P_GAIN,
+    OPT_BOILER_PAUSE_BELOW,
     OPT_BOILER_ROOM_SHORT,
     OPT_BOILER_SMART,
     OPT_BOILER_MIN_ON,
@@ -199,7 +202,8 @@ class BoilerController:
             return default
 
     def _decide_smart(
-        self, opts: dict[str, Any], rows: list[dict[str, Any]], keep_on: bool
+        self, opts: dict[str, Any], rows: list[dict[str, Any]], keep_on: bool,
+        power_now: float = 0.0,
     ) -> tuple[str, float, int]:
         """Smart on/off; returns (switch, mean predicted shortfall, rooms short)."""
         f = self._opt_float
@@ -219,6 +223,9 @@ class BoilerController:
             and hungry[0]["diff"] <= off_allow
             and (hungry[0].get("trend") or 0.0) > -ROOM_RISING_C_PER_H
         )
+        # Fed is not enough while the house still needs more than the burner's
+        # minimum: then the power comes down first and the pause waits.
+        pausable = fed and power_now <= f(opts, OPT_BOILER_PAUSE_BELOW, 10)
         want_on = force or short >= on_rooms or mean > on_mean
 
         now = time.monotonic()
@@ -226,11 +233,11 @@ class BoilerController:
         if keep_on:
             target = "on"
         elif self._sw is None:
-            target = "on" if want_on else "off"
+            target = "on" if (want_on or not pausable) else "off"
         else:
             held = now - self._sw_since
             target = self._sw
-            if self._sw == "on" and fed:
+            if self._sw == "on" and pausable:
                 hold = f(opts, OPT_BOILER_MIN_ON, 10) * 60
                 if held >= hold:
                     target = "off"
@@ -401,7 +408,12 @@ class BoilerController:
         short: int | None = None
         await self._async_load()
         if smart:
-            switch_target, mean, short = self._decide_smart(opts, smart_rows, keep_on)
+            switch_target, mean, short = self._decide_smart(
+                opts, smart_rows, keep_on,
+                power_now=1 + self._opt_float(opts, OPT_BOILER_P_GAIN, 25)
+                * min(sum(max(r["pred"], 0.0) for r in smart_rows) / len(smart_rows), 4.0)
+                + self._integral,
+            )
             gain = self._opt_float(opts, OPT_BOILER_P_GAIN, 25)
             base_power = 1 + gain * min(mean, 4.0)
             integral = self._pi(

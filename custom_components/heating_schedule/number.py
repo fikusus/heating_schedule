@@ -28,6 +28,7 @@ from .const import (
     DEFAULTS,
     OPT_BED_NIGHT_TEMP,
     OPT_BOILER_MIN_OFF,
+    OPT_BOILER_PAUSE_BELOW,
     OPT_BOILER_LEAD,
     OPT_BOILER_P_GAIN,
     OPT_BOILER_ROOM_SHORT,
@@ -213,6 +214,15 @@ GLOBAL_NUMBERS: list[dict[str, Any]] = [
         "step": 1,
         "unit": UnitOfTime.MINUTES,
         "icon": "mdi:timer-play-outline",
+    },
+    {
+        "key": OPT_BOILER_PAUSE_BELOW,
+        "name": "Boiler Pause Below",
+        "min": 1,
+        "max": 100,
+        "step": 1,
+        "unit": "%",
+        "icon": "mdi:pause-circle-outline",
     },
 ]
 

@@ -205,6 +205,9 @@
       },
       "zone_pump_overrun_min": {
         "name": "Zone pump overrun"
+      },
+      "boiler_pause_below": {
+        "name": "Boiler pause below"
       }
     },
     "time": {

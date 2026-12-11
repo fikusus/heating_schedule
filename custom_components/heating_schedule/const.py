@@ -50,6 +50,10 @@ OPT_BOILER_ON_MEAN = "boiler_on_mean"
 OPT_BOILER_OFF_ALLOW = "boiler_off_allow"
 OPT_BOILER_FORCE = "boiler_force_on"
 OPT_BOILER_MEAN_BAND = "boiler_mean_band"
+# Pauses only pay off when the house needs less than the burner's minimum: in a
+# frost a pause is made up afterwards at high power (0.13.2). The boiler goes
+# off only once the computed power is down to this.
+OPT_BOILER_PAUSE_BELOW = "boiler_pause_below"
 # Zone pumps (0.13.0): flips of different zones kept apart, and a zone that was
 # heating keeps its pump a while after the schedule pauses the boiler.
 OPT_ZONE_STAGGER = "zone_pump_stagger_min"
@@ -149,6 +153,7 @@ DEFAULTS: dict = {
     OPT_BOILER_OFF_ALLOW: 0.3,
     OPT_BOILER_FORCE: 0.6,
     OPT_BOILER_MEAN_BAND: 0.05,
+    OPT_BOILER_PAUSE_BELOW: 10,
     OPT_ZONE_STAGGER: 5,
     OPT_ZONE_OVERRUN: 5,
     OPT_BRANCHES_RELEASED: [],
