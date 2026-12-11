@@ -144,7 +144,7 @@ SENSOR_SPECS: list[dict[str, Any]] = [
         "kind": "text",
         "boiler_attrs": (
             "v3_zone_ff", "v3_boost", "v3_dhw", "v3_abnormal", "v3_frozen",
-            "v3_duty", "v3_flow_cap",
+            "v3_duty", "v3_flow_cap", "v3_gas_min", "v3_zone_call", "v3_limited",
         ),
     },
     {
