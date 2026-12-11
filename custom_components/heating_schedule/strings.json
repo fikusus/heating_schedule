@@ -175,6 +175,36 @@
       },
       "transition_duration_min": {
         "name": "Transition Duration"
+      },
+      "boiler_lead_min": {
+        "name": "Boiler lead"
+      },
+      "boiler_p_gain": {
+        "name": "Boiler P gain"
+      },
+      "boiler_room_short": {
+        "name": "Boiler room short"
+      },
+      "boiler_on_rooms": {
+        "name": "Boiler on rooms"
+      },
+      "boiler_on_mean": {
+        "name": "Boiler on mean"
+      },
+      "boiler_off_allow": {
+        "name": "Boiler off allow"
+      },
+      "boiler_force_on": {
+        "name": "Boiler force on"
+      },
+      "boiler_mean_band": {
+        "name": "Boiler mean tolerance"
+      },
+      "zone_pump_stagger_min": {
+        "name": "Zone pump stagger"
+      },
+      "zone_pump_overrun_min": {
+        "name": "Zone pump overrun"
       }
     },
     "time": {
@@ -230,6 +260,12 @@
       },
       "boiler_integral": {
         "name": "Boiler Power Integral"
+      },
+      "boiler_mean": {
+        "name": "Boiler mean predicted shortfall"
+      },
+      "boiler_rooms_short": {
+        "name": "Boiler rooms short"
       }
     },
     "switch": {
@@ -244,6 +280,9 @@
       },
       "boiler_pi": {
         "name": "Boiler PI"
+      },
+      "boiler_smart": {
+        "name": "Boiler smart algorithm"
       }
     }
   }

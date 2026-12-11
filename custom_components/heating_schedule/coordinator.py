@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time as monotime
-from datetime import datetime, time
+from collections import deque
+from datetime import datetime, time, timedelta
 from typing import Any, Callable
 
 from homeassistant.config_entries import ConfigEntry
@@ -14,6 +15,7 @@ from homeassistant.helpers.event import (
     async_call_later,
     async_track_state_change_event,
     async_track_time_change,
+    async_track_time_interval,
 )
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -31,6 +33,8 @@ from .const import (
     OPT_BED_DAY_TO_NIGHT,
     OPT_BED_NIGHT_TEMP,
     OPT_BED_NIGHT_TO_DAY,
+    OPT_BOILER_LEAD,
+    OPT_BOILER_SMART,
     OPT_BOILER_SUMMER,
     OPT_BRANCHES,
     OPT_DAY_TEMP,
@@ -40,6 +44,9 @@ from .const import (
     OPT_NIGHT_TO_DAY,
     OPT_TRANSITION_MIN,
     PHASE_DAY,
+    ROOM_TREND_JUMP,
+    ROOM_TREND_MAX_SHIFT,
+    ROOM_TREND_WINDOW_S,
     PHASE_NIGHT,
     PHASE_TRANSITION_TO_DAY,
     PHASE_TRANSITION_TO_NIGHT,
@@ -141,6 +148,9 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Wakes the boiler up when a min on/off hold ends: the rooms may be
         # quiet then, and nothing else would re-evaluate it.
         self._unsub_hold: Callable[[], None] | None = None
+        self._unsub_tick: Callable[[], None] | None = None
+        # Per room: (monotonic time, reading) on each change, for its trend.
+        self._samples: dict[str, deque[tuple[float, float]]] = {}
         # Last shortfall row per device, with the monotonic time it was read.
         self._last_rows: dict[str, tuple[float, dict[str, Any]]] = {}
 
@@ -148,6 +158,11 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._register_time_listeners()
         self._register_state_listeners()
         self._unsub_options = self.entry.add_update_listener(self._on_options)
+        # Predictions move on with time while sensors are quiet: the smart
+        # algorithm looks again every minute. Nothing happens with it off.
+        self._unsub_tick = async_track_time_interval(
+            self.hass, self._async_tick, timedelta(seconds=60)
+        )
         await self.async_refresh()
 
     async def async_teardown(self) -> None:
@@ -163,6 +178,9 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._unsub_hold:
             self._unsub_hold()
             self._unsub_hold = None
+        if self._unsub_tick:
+            self._unsub_tick()
+            self._unsub_tick = None
 
     def _register_time_listeners(self) -> None:
         for unsub in self._unsub_times:
@@ -227,6 +245,11 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.hass.async_create_task(self.async_refresh())
 
     @callback
+    def _async_tick(self, _now) -> None:
+        if self._opts().get(OPT_BOILER_SMART):
+            self.hass.async_create_task(self.async_request_refresh())
+
+    @callback
     def _async_hold_ended(self, _now) -> None:
         self._unsub_hold = None
         self.hass.async_create_task(self.async_request_refresh())
@@ -287,6 +310,7 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 opts,
                 [row["diff"] for row in demand if row.get("boiler", True)],
                 main_phase,
+                [row for row in demand if row.get("boiler", True)],
             )
             if self._unsub_hold:
                 self._unsub_hold()
@@ -349,6 +373,7 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         ambient,
                     )
                     row["boiler"] = bool(dev.get(DEV_BOILER, True))
+                    self._add_prediction(entity_id, row, ambient, now, opts)
                     self._last_rows[entity_id] = (now, row)
                     demand.append(row)
                 else:
@@ -370,6 +395,44 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     _LOGGER.warning("set_temperature failed: %s", r)
 
         return demand
+
+    def _add_prediction(
+        self, key: str, row: dict[str, Any], current: float, now: float,
+        opts: dict[str, Any],
+    ) -> None:
+        """Add the room's trend (C/h) and predicted shortfall to its row.
+
+        Least squares over the last ROOM_TREND_WINDOW_S of readings, the held
+        reading included at `now` (a flat room has to read as flat). A step
+        larger than ROOM_TREND_JUMP is a sensor or a zone minimum coming back,
+        not a trend: the history restarts there.
+        """
+        dq = self._samples.setdefault(key, deque())
+        if dq and abs(current - dq[-1][1]) > ROOM_TREND_JUMP:
+            dq.clear()
+        if not dq or dq[-1][1] != current:
+            dq.append((now, current))
+        cutoff = now - ROOM_TREND_WINDOW_S
+        while len(dq) > 2 and dq[1][0] <= cutoff:
+            dq.popleft()
+        pts = [(max(t, cutoff), v) for t, v in dq] + [(now, current)]
+        slope = None
+        if len(pts) >= 3 and pts[-1][0] - pts[0][0] >= ROOM_TREND_WINDOW_S / 3:
+            n = len(pts)
+            mx = sum(t for t, _ in pts) / n
+            my = sum(v for _, v in pts) / n
+            sxx = sum((t - mx) ** 2 for t, _ in pts)
+            if sxx > 0:
+                slope = sum((t - mx) * (v - my) for t, v in pts) / sxx  # C/s
+        try:
+            lead_s = max(0.0, float(opts.get(OPT_BOILER_LEAD, 30))) * 60
+        except (TypeError, ValueError):
+            lead_s = 1800.0
+        shift = 0.0
+        if slope is not None:
+            shift = max(-ROOM_TREND_MAX_SHIFT, min(ROOM_TREND_MAX_SHIFT, slope * lead_s))
+        row["trend"] = None if slope is None else round(slope * 3600, 2)
+        row["pred"] = round(row["diff"] - shift, 2)
 
     def _keep_last_row(
         self,

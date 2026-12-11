@@ -28,6 +28,16 @@ from .const import (
     DEFAULTS,
     OPT_BED_NIGHT_TEMP,
     OPT_BOILER_MIN_OFF,
+    OPT_BOILER_LEAD,
+    OPT_BOILER_P_GAIN,
+    OPT_BOILER_ROOM_SHORT,
+    OPT_BOILER_ON_ROOMS,
+    OPT_BOILER_ON_MEAN,
+    OPT_BOILER_OFF_ALLOW,
+    OPT_BOILER_FORCE,
+    OPT_BOILER_MEAN_BAND,
+    OPT_ZONE_STAGGER,
+    OPT_ZONE_OVERRUN,
     OPT_BOILER_MIN_ON,
     OPT_BOILER_OFF_BELOW,
     OPT_BOILER_PI_BAND,
@@ -114,6 +124,96 @@ GLOBAL_NUMBERS: list[dict[str, Any]] = [
         "unit": UnitOfTime.MINUTES,
         "icon": "mdi:timer-play-outline",
     },
+    {
+        "key": OPT_BOILER_LEAD,
+        "name": "Boiler Lead",
+        "min": 0,
+        "max": 60,
+        "step": 1,
+        "unit": UnitOfTime.MINUTES,
+        "icon": "mdi:crystal-ball",
+    },
+    {
+        "key": OPT_BOILER_P_GAIN,
+        "name": "Boiler P Gain",
+        "min": 0,
+        "max": 100,
+        "step": 1,
+        "unit": "%",
+        "icon": "mdi:chart-line",
+    },
+    {
+        "key": OPT_BOILER_ROOM_SHORT,
+        "name": "Boiler Room Short",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "unit": UnitOfTemperature.CELSIUS,
+        "icon": "mdi:thermometer-minus",
+    },
+    {
+        "key": OPT_BOILER_ON_ROOMS,
+        "name": "Boiler On Rooms",
+        "min": 1,
+        "max": 6,
+        "step": 1,
+        "unit": None,
+        "icon": "mdi:counter",
+    },
+    {
+        "key": OPT_BOILER_ON_MEAN,
+        "name": "Boiler On Mean",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "unit": UnitOfTemperature.CELSIUS,
+        "icon": "mdi:thermometer-lines",
+    },
+    {
+        "key": OPT_BOILER_OFF_ALLOW,
+        "name": "Boiler Off Allow",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "unit": UnitOfTemperature.CELSIUS,
+        "icon": "mdi:thermometer-check",
+    },
+    {
+        "key": OPT_BOILER_FORCE,
+        "name": "Boiler Force On",
+        "min": 0.2,
+        "max": 2,
+        "step": 0.05,
+        "unit": UnitOfTemperature.CELSIUS,
+        "icon": "mdi:alarm-light",
+    },
+    {
+        "key": OPT_BOILER_MEAN_BAND,
+        "name": "Boiler Mean Tolerance",
+        "min": 0,
+        "max": 0.5,
+        "step": 0.01,
+        "unit": UnitOfTemperature.CELSIUS,
+        "icon": "mdi:arrow-collapse-vertical",
+    },
+    {
+        "key": OPT_ZONE_STAGGER,
+        "name": "Zone Pump Stagger",
+        "min": 0,
+        "max": 30,
+        "step": 1,
+        "unit": UnitOfTime.MINUTES,
+        "icon": "mdi:timer-sand",
+    },
+    {
+        "key": OPT_ZONE_OVERRUN,
+        "name": "Zone Pump Overrun",
+        "min": 0,
+        "max": 30,
+        "step": 1,
+        "unit": UnitOfTime.MINUTES,
+        "icon": "mdi:timer-play-outline",
+    },
 ]
 
 
@@ -188,7 +288,7 @@ class GlobalOptionNumber(_OptionNumberBase):
         return None if v is None else float(v)
 
     async def async_set_native_value(self, value: float) -> None:
-        if self._key == OPT_TRANSITION_MIN:
+        if self._key in (OPT_TRANSITION_MIN, OPT_BOILER_ON_ROOMS):
             value = int(round(value))
         await self._async_write_option(self._key, value)
 

@@ -109,6 +109,22 @@ SENSOR_SPECS: list[dict[str, Any]] = [
         "data_path": ("boiler", "hold_min"),
         "kind": "minutes",
     },
+    {
+        # Smart algorithm: mean over all rooms of the positive predicted
+        # shortfall -- what sets power above minimum.
+        "key": "boiler_mean",
+        "name": "Boiler Mean Shortfall",
+        "icon": "mdi:thermometer-lines",
+        "data_path": ("boiler", "mean"),
+        "kind": "temperature",
+    },
+    {
+        "key": "boiler_rooms_short",
+        "name": "Boiler Rooms Short",
+        "icon": "mdi:counter",
+        "data_path": ("boiler", "rooms_short"),
+        "kind": "count",
+    },
 ]
 
 
@@ -154,6 +170,8 @@ class HeatingScheduleSensor(
             self._attr_device_class = SensorDeviceClass.TEMPERATURE
             self._attr_state_class = SensorStateClass.MEASUREMENT
             self._attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+        elif spec["kind"] == "count":
+            self._attr_state_class = SensorStateClass.MEASUREMENT
         elif spec["kind"] == "minutes":
             self._attr_state_class = SensorStateClass.MEASUREMENT
             self._attr_native_unit_of_measurement = UnitOfTime.MINUTES

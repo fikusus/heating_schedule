@@ -19,6 +19,8 @@ controller to heat or stop, and the controller may refuse.
 
 from __future__ import annotations
 
+import time as monotime
+
 from collections import deque
 from datetime import datetime, timedelta
 from typing import Any
@@ -53,6 +55,7 @@ from .const import (
     BRANCH_PUMP,
     BRANCH_SENSORS,
     DATA_BRANCHES,
+    DATA_ZONE_FLIP,
     DEFAULT_HYSTERESIS,
     DEFAULT_LEAD_MIN,
     DEFAULT_MIN_RUN_S,
@@ -65,6 +68,8 @@ from .const import (
     OPT_BOILER_SWITCH_ENTITY,
     OPT_BRANCHES,
     OPT_BRANCHES_RELEASED,
+    OPT_ZONE_OVERRUN,
+    OPT_ZONE_STAGGER,
     TEMP_MAX,
     TEMP_MIN,
     TEMP_STEP,
@@ -127,6 +132,11 @@ class HeatingZoneClimate(ClimateEntity, RestoreEntity):
         # zone minimum jumps (a sensor coming back after a restart), and that
         # step is not a trend: the samples are dropped (0.12.9).
         self._readable: tuple[str, ...] | None = None
+        # Zone pumps (0.13.0): when the boiler last went off, whether the
+        # schedule (not a person) did it, and whether this zone was heating.
+        self._boiler_off_at: float | None = None
+        self._overrun_ok = False
+        self._unsub_zone_timer = None
         self._unsub_sensors = None
         self._attr_unique_id = f"{entry.entry_id}_branch_{self._branch_id}"
         self._attr_name = zone.get(BRANCH_NAME) or "Zone"
@@ -185,11 +195,33 @@ class HeatingZoneClimate(ClimateEntity, RestoreEntity):
             )
         )
         self.async_on_remove(self._cancel_hold)
+        self.async_on_remove(self._cancel_zone_timer)
         await self._async_control()
 
     async def _async_tick(self, _now) -> None:
         if self._lead_s() > 0:
             await self._async_control_and_write()
+
+    def _cancel_zone_timer(self) -> None:
+        if self._unsub_zone_timer is not None:
+            self._unsub_zone_timer()
+            self._unsub_zone_timer = None
+
+    def _zone_recheck(self, delay: float) -> None:
+        self._cancel_zone_timer()
+        self._unsub_zone_timer = async_call_later(
+            self.hass, max(1.0, delay) + 1, self._async_zone_timer
+        )
+
+    async def _async_zone_timer(self, _now) -> None:
+        self._unsub_zone_timer = None
+        await self._async_control_and_write()
+
+    def _opt_min_s(self, key: str, default: float) -> float:
+        try:
+            return max(0.0, float((self._entry.options or {}).get(key, default))) * 60
+        except (TypeError, ValueError):
+            return default * 60
 
     def _cancel_hold(self) -> None:
         if self._unsub_hold is not None:
@@ -408,23 +440,58 @@ class HeatingZoneClimate(ClimateEntity, RestoreEntity):
                     self._call = wanted
                     self._call_since = now
 
+        now_m = monotime.monotonic()
+        staggered = False
         if self._attr_hvac_mode == HVACMode.OFF or self._summer_mode():
             # Summer mode pushes tracked climate devices to their max_temp so
             # valves open. Taken literally that would run a branch pump all
             # summer, so a zone stops instead.
-            self._demand = False
+            demand = False
         elif self._controller is None:
-            self._demand = self._call
+            demand = self._call
         elif not self._boiler_on():
             # The boiler is off, by the schedule or by hand: no pump moves
             # cold water. The zone's temperature still reaches boiler demand.
-            self._demand = False
+            # Except right after the schedule paused it: a zone that was
+            # heating keeps its pump for the overrun, so the heat left in the
+            # boiler and pipes goes to the rooms rather than up the flue.
+            demand = False
+            overrun = self._opt_min_s(OPT_ZONE_OVERRUN, 5)
+            if (
+                self._overrun_ok and self._call and overrun > 0
+                and self._boiler_off_at is not None
+            ):
+                left = overrun - (now_m - self._boiler_off_at)
+                if left > 0:
+                    demand = True
+                    self._zone_recheck(left)
         elif self._released():
             # Zone control switched off: heat whenever the boiler heats, as
             # the loop did before it had a zone.
-            self._demand = True
+            demand = True
         else:
-            self._demand = self._call
+            demand = self._call
+            staggered = True
+
+        if self._controller is not None and demand != self._demand:
+            # Zone pumps switching together make a step of several kW in what
+            # the boiler sees: at minimum power it overheats and cycles. A
+            # flip waits until another zone's last flip is "stagger" old.
+            # Only for the thermostat's own decisions while the boiler runs;
+            # stops for any other reason never wait.
+            flips = self.hass.data.setdefault(DOMAIN, {})
+            key = f"{DATA_ZONE_FLIP}_{self._entry.entry_id}"
+            last = flips.get(key)
+            stagger = self._opt_min_s(OPT_ZONE_STAGGER, 5)
+            if (
+                staggered and stagger > 0 and last is not None
+                and last[1] != self._branch_id and now_m - last[0] < stagger
+            ):
+                self._zone_recheck(stagger - (now_m - last[0]))
+                demand = self._demand
+            else:
+                flips[key] = (now_m, self._branch_id)
+        self._demand = demand
 
         if self._controller is not None:
             await self._controller.async_set_demand(self._demand)
@@ -442,7 +509,16 @@ class HeatingZoneClimate(ClimateEntity, RestoreEntity):
         self.hass.async_create_task(self._async_control_and_write())
 
     @callback
-    def _async_boiler_changed(self, _event) -> None:
+    def _async_boiler_changed(self, event) -> None:
+        new_state = event.data.get("new_state")
+        if new_state is not None and new_state.state == "off":
+            # A person switching the boiler off means stop now; the schedule
+            # pausing it lets a heating zone run on (overrun).
+            self._boiler_off_at = monotime.monotonic()
+            self._overrun_ok = self._demand and new_state.context.user_id is None
+        elif new_state is not None and new_state.state == "on":
+            self._boiler_off_at = None
+            self._overrun_ok = False
         self.hass.async_create_task(self._async_control_and_write())
 
     @callback

@@ -64,6 +64,30 @@ Below" short (0.0 = the old rule), and each state is held: "Boiler Min Off"
 again. A room BOILER_FORCE_ON_DIFF short ends a pause early; keep-on, summer
 and control off are never held. The timers start afresh after a restart.
 
+Smart algorithm (0.13.0, switch "Boiler Smart"). The worst room alone used to
+decide: one room that never quite reached its target (a sensor on an outside
+wall, a bathroom) held the boiler on, and the proportional part gave it +30 %
+for 0.3 C while every other head throttled the surplus away. The boiler can
+not burn below ~14 kW, so heat it is not asked for is heat wasted. Now every
+room is judged on where it will be in "Boiler Lead" minutes (its trend, from
+the coordinator), and:
+
+    on    -> off  when every room is predicted at its target, allowing one
+                  room still short by up to "Boiler Off Allow" if it is not
+                  falling (a sensor on an outside wall that never quite gets
+                  there must not hold the boiler on)
+    off   -> on   when "Boiler On Rooms" rooms are predicted short by more than
+                  "Boiler Room Short", or the mean predicted shortfall is above
+                  "Boiler On Mean"; any room "Boiler Force On" short starts it
+                  at once, past the minimum off time
+    power         1 + "Boiler P Gain" x mean predicted shortfall + integral
+                  (the integral learns from the hour average of that mean
+                  against "Boiler Mean Tolerance": up only while the boiler
+                  runs, down at any time)
+
+Between the two conditions the boiler keeps its state: once started it runs
+until the rooms are fed. The minimum on/off times of 0.12.9 still apply.
+
 Earlier versions read a separate list of room sensors of their own. That list
 duplicated what the climate entities already knew, and comparing against the
 bare schedule target meant a room's offset was ignored: a room driven to
@@ -88,7 +112,16 @@ from .const import (
     DOMAIN,
     OPT_BOILER_ENABLED,
     OPT_BOILER_KEEP_ON,
+    OPT_BOILER_FORCE,
+    OPT_BOILER_LEAD,
+    OPT_BOILER_MEAN_BAND,
     OPT_BOILER_MIN_OFF,
+    OPT_BOILER_OFF_ALLOW,
+    OPT_BOILER_ON_MEAN,
+    OPT_BOILER_ON_ROOMS,
+    OPT_BOILER_P_GAIN,
+    OPT_BOILER_ROOM_SHORT,
+    OPT_BOILER_SMART,
     OPT_BOILER_MIN_ON,
     OPT_BOILER_OFF_BELOW,
     OPT_BOILER_PI,
@@ -105,6 +138,8 @@ from .const import (
     PI_INTEGRAL_MIN,
     PI_KI,
     PI_MAX_STEP_MIN,
+    ROOM_RISING_C_PER_H,
+    ROOM_SATISFIED,
 )
 
 # Phases in which the integral learns; it is applied in all of them.
@@ -143,6 +178,7 @@ class BoilerController:
         # The phase the integral last saw, and whether the worst room has reached
         # its target since that phase began (learning waits for it).
         self._pi_phase: str | None = None
+        self._pi_mode: str | None = None
         self._settled = False
         # Worst shortfall history for the averaged learning signal:
         # (end of interval, value held over it, interval length in minutes).
@@ -160,6 +196,55 @@ class BoilerController:
             return float(opts.get(key, default))
         except (TypeError, ValueError):
             return default
+
+    def _decide_smart(
+        self, opts: dict[str, Any], rows: list[dict[str, Any]], keep_on: bool
+    ) -> tuple[str, float, int]:
+        """Smart on/off; returns (switch, mean predicted shortfall, rooms short)."""
+        f = self._opt_float
+        room_short = f(opts, OPT_BOILER_ROOM_SHORT, 0.15)
+        on_rooms = max(1, int(f(opts, OPT_BOILER_ON_ROOMS, 2)))
+        on_mean = f(opts, OPT_BOILER_ON_MEAN, 0.1)
+        off_allow = f(opts, OPT_BOILER_OFF_ALLOW, 0.3)
+        force_at = f(opts, OPT_BOILER_FORCE, 0.6)
+
+        preds = [r["pred"] for r in rows]
+        mean = sum(max(p, 0.0) for p in preds) / len(preds)
+        short = sum(1 for p in preds if p > room_short)
+        force = any(max(r["pred"], r["diff"]) >= force_at for r in rows)
+        hungry = [r for r in rows if r["pred"] > ROOM_SATISFIED]
+        fed = not hungry or (
+            len(hungry) == 1
+            and hungry[0]["diff"] <= off_allow
+            and (hungry[0].get("trend") or 0.0) > -ROOM_RISING_C_PER_H
+        )
+        want_on = force or short >= on_rooms or mean > on_mean
+
+        now = time.monotonic()
+        self._hold_left_s = 0.0
+        if keep_on:
+            target = "on"
+        elif self._sw is None:
+            target = "on" if want_on else "off"
+        else:
+            held = now - self._sw_since
+            target = self._sw
+            if self._sw == "on" and fed:
+                hold = f(opts, OPT_BOILER_MIN_ON, 10) * 60
+                if held >= hold:
+                    target = "off"
+                else:
+                    self._hold_left_s = hold - held
+            elif self._sw == "off" and want_on:
+                hold = 0.0 if force else f(opts, OPT_BOILER_MIN_OFF, 15) * 60
+                if held >= hold:
+                    target = "on"
+                else:
+                    self._hold_left_s = hold - held
+        if target != self._sw:
+            self._sw = target
+            self._sw_since = now
+        return target, mean, short
 
     def _decide_switch(
         self, opts: dict[str, Any], max_diff: float, keep_on: bool
@@ -214,6 +299,7 @@ class BoilerController:
     def _pi(
         self, opts: dict[str, Any], phase: str | None, max_diff: float,
         base_power: float, boiler_on: bool,
+        signal: float | None = None, band: float | None = None,
     ) -> float:
         """Advance the integral and return the part of it to apply now."""
         now = time.monotonic()
@@ -225,25 +311,30 @@ class BoilerController:
                 self._integral = 0.0          # off means plain P, from scratch
                 self._save()
             return 0.0
-        if phase != self._pi_phase:
+        mode = "smart" if signal is not None else "worst"
+        if phase != self._pi_phase or mode != self._pi_mode:
             self._pi_phase = phase
+            self._pi_mode = mode
             self._settled = False
             self._hist.clear()                # a new target: old shortfalls mean nothing
             self._prev_diff = None
         if max_diff >= 0:
             self._settled = True              # the worst room is at or below target
-        avg = self._average(now, minutes, max_diff)
+        avg = self._average(now, minutes, max_diff if signal is None else signal)
         self._avg_diff = avg
 
         if (
             phase in _PI_LEARN_PHASES and self._settled and minutes > 0
             and avg is not None
         ):
-            try:
-                band = float(opts.get(OPT_BOILER_PI_BAND, 0.25))
-            except (TypeError, ValueError):
-                band = 0.25
+            if band is None:
+                try:
+                    band = float(opts.get(OPT_BOILER_PI_BAND, 0.25))
+                except (TypeError, ValueError):
+                    band = 0.25
             err = max(-1.0, min(1.0, avg - band))
+            if signal is not None and not boiler_on and err > 0:
+                err = 0.0                     # a pause is meant to be short of heat
             total = base_power + self._integral
             # Anti-windup: no further push into a limit already reached.
             if not ((err > 0 and total >= 100) or (err < 0 and total <= 1)):
@@ -266,6 +357,7 @@ class BoilerController:
     async def evaluate_and_apply(
         self, opts: dict[str, Any], shortfalls: list[float],
         phase: str | None = None,
+        rows: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Compute boiler state and call services. Return state for the sensors."""
         if not opts.get(OPT_BOILER_ENABLED, False):
@@ -299,12 +391,25 @@ class BoilerController:
         base_power = clamped * 99 + 1
 
         keep_on = bool(opts.get(OPT_BOILER_KEEP_ON, False))
-        switch_target = self._decide_switch(opts, max_diff, keep_on)
-
+        smart_rows = [r for r in rows or [] if r.get("pred") is not None]
+        smart = bool(opts.get(OPT_BOILER_SMART, False)) and bool(smart_rows)
+        mean: float | None = None
+        short: int | None = None
         await self._async_load()
-        integral = self._pi(
-            opts, phase, max_diff, base_power, switch_target == "on"
-        )
+        if smart:
+            switch_target, mean, short = self._decide_smart(opts, smart_rows, keep_on)
+            gain = self._opt_float(opts, OPT_BOILER_P_GAIN, 25)
+            base_power = 1 + gain * min(mean, 4.0)
+            integral = self._pi(
+                opts, phase, max_diff, base_power, switch_target == "on",
+                signal=mean,
+                band=self._opt_float(opts, OPT_BOILER_MEAN_BAND, 0.05),
+            )
+        else:
+            switch_target = self._decide_switch(opts, max_diff, keep_on)
+            integral = self._pi(
+                opts, phase, max_diff, base_power, switch_target == "on"
+            )
         power = int(round(max(1.0, min(100.0, base_power + integral))))
 
         _LOGGER.debug(
@@ -333,6 +438,9 @@ class BoilerController:
             "switch": switch_target,
             "keep_on": keep_on,
             "hold_min": round(self._hold_left_s / 60, 1),
+            "algo": "smart" if smart else "worst",
+            "mean": None if mean is None else round(mean, 2),
+            "rooms_short": short,
             "rooms": len(shortfalls),
             "active": True,
         }

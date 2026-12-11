@@ -38,6 +38,29 @@ OPT_BOILER_OFF_BELOW = "boiler_off_below"
 OPT_BOILER_MIN_OFF = "boiler_min_off_min"
 OPT_BOILER_MIN_ON = "boiler_min_on_min"
 BOILER_FORCE_ON_DIFF = 0.5
+# Smart boiler algorithm (0.13.0): every room judged on where it will be in
+# "lead" minutes (its trend), the boiler kept at minimum unless many rooms are
+# short, switched off once every room is at target or on its way there.
+OPT_BOILER_SMART = "boiler_smart"
+OPT_BOILER_LEAD = "boiler_lead_min"
+OPT_BOILER_P_GAIN = "boiler_p_gain"
+OPT_BOILER_ROOM_SHORT = "boiler_room_short"
+OPT_BOILER_ON_ROOMS = "boiler_on_rooms"
+OPT_BOILER_ON_MEAN = "boiler_on_mean"
+OPT_BOILER_OFF_ALLOW = "boiler_off_allow"
+OPT_BOILER_FORCE = "boiler_force_on"
+OPT_BOILER_MEAN_BAND = "boiler_mean_band"
+# Zone pumps (0.13.0): flips of different zones kept apart, and a zone that was
+# heating keeps its pump a while after the schedule pauses the boiler.
+OPT_ZONE_STAGGER = "zone_pump_stagger_min"
+OPT_ZONE_OVERRUN = "zone_pump_overrun_min"
+DATA_ZONE_FLIP = "zone_pump_last_flip"
+# Room trends for the smart algorithm.
+ROOM_TREND_WINDOW_S = 1800
+ROOM_TREND_MAX_SHIFT = 0.5
+ROOM_TREND_JUMP = 0.6          # a step larger than this is a sensor coming back
+ROOM_RISING_C_PER_H = 0.05
+ROOM_SATISFIED = 0.0           # predicted shortfall at or below this = fed
 # Ids of the branches whose hardware the schedule has let go of: such a branch
 # runs as if it had no zone control at all, its pump following the boiler.
 # Kept apart from OPT_BRANCHES so that flipping it does not rebuild anything.
@@ -114,6 +137,17 @@ DEFAULTS: dict = {
     OPT_BOILER_OFF_BELOW: 0.0,
     OPT_BOILER_MIN_OFF: 15,
     OPT_BOILER_MIN_ON: 10,
+    OPT_BOILER_SMART: False,
+    OPT_BOILER_LEAD: 30,
+    OPT_BOILER_P_GAIN: 25,
+    OPT_BOILER_ROOM_SHORT: 0.15,
+    OPT_BOILER_ON_ROOMS: 2,
+    OPT_BOILER_ON_MEAN: 0.1,
+    OPT_BOILER_OFF_ALLOW: 0.3,
+    OPT_BOILER_FORCE: 0.6,
+    OPT_BOILER_MEAN_BAND: 0.05,
+    OPT_ZONE_STAGGER: 5,
+    OPT_ZONE_OVERRUN: 5,
     OPT_BRANCHES_RELEASED: [],
 }
 
