@@ -164,6 +164,15 @@
       "boiler_pi_band": {
         "name": "Boiler PI tolerance"
       },
+      "boiler_off_below": {
+        "name": "Boiler off below"
+      },
+      "boiler_min_off_min": {
+        "name": "Boiler min off"
+      },
+      "boiler_min_on_min": {
+        "name": "Boiler min on"
+      },
       "transition_duration_min": {
         "name": "Transition Duration"
       }
@@ -212,6 +221,9 @@
       },
       "boiler_power_target": {
         "name": "Boiler Power Target"
+      },
+      "boiler_hold": {
+        "name": "Boiler hold"
       },
       "boiler_max_diff_avg": {
         "name": "Boiler Max Diff Hour Average"

@@ -42,7 +42,7 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 
-from .branch import BranchController, read_min_temperature
+from .branch import BranchController, read_min_temperature, readable_sensors
 from .const import (
     BRANCH_ACTUATOR,
     BRANCH_HYSTERESIS,
@@ -123,6 +123,10 @@ class HeatingZoneClimate(ClimateEntity, RestoreEntity):
         self._samples: deque[tuple[datetime, float]] = deque()
         self._trend_per_s: float | None = None
         self._predicted: float | None = None
+        # Which sensors could be read on the last pass. When it changes the
+        # zone minimum jumps (a sensor coming back after a restart), and that
+        # step is not a trend: the samples are dropped (0.12.9).
+        self._readable: tuple[str, ...] | None = None
         self._unsub_sensors = None
         self._attr_unique_id = f"{entry.entry_id}_branch_{self._branch_id}"
         self._attr_name = zone.get(BRANCH_NAME) or "Zone"
@@ -264,12 +268,12 @@ class HeatingZoneClimate(ClimateEntity, RestoreEntity):
             "lead_min": self._lead_s() / 60,
             "min_run_s": self._min_run_s(),
             "trend_c_per_h": (
-                round(self._trend_per_s * 3600, 2)
+                round(self._trend_per_s * 3600, 1)
                 if self._trend_per_s is not None
                 else None
             ),
             "predicted_temperature": (
-                round(self._predicted, 2) if self._predicted is not None else None
+                round(self._predicted, 1) if self._predicted is not None else None
             ),
             "demand": self._demand,
             "zone_control": not self._released(),
@@ -365,6 +369,11 @@ class HeatingZoneClimate(ClimateEntity, RestoreEntity):
             self._call = False
         else:
             now = dt_util.utcnow()
+            readable = readable_sensors(self.hass, self._config().get(BRANCH_SENSORS))
+            if readable != self._readable:
+                if self._readable is not None:
+                    self._samples.clear()
+                self._readable = readable
             self._record(now, current)
             lead = self._lead_s()
             self._trend_per_s = self._trend(now, current)

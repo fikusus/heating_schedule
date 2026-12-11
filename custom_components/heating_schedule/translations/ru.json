@@ -164,6 +164,15 @@
       "boiler_pi_band": {
         "name": "Котёл: допуск недогрева (PI)"
       },
+      "boiler_off_below": {
+        "name": "Котёл: выключать при недогреве меньше"
+      },
+      "boiler_min_off_min": {
+        "name": "Котёл: минимальная пауза"
+      },
+      "boiler_min_on_min": {
+        "name": "Котёл: минимальная работа"
+      },
       "transition_duration_min": {
         "name": "Длительность перехода"
       }
@@ -212,6 +221,9 @@
       },
       "boiler_power_target": {
         "name": "Котёл: целевая мощность"
+      },
+      "boiler_hold": {
+        "name": "Котёл: удержание состояния"
       },
       "boiler_max_diff_avg": {
         "name": "Котёл: макс. дифференц, среднее за час"

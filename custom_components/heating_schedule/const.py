@@ -30,6 +30,14 @@ OPT_BOILER_PI = "boiler_pi"
 # short; without this the integral only ever grew and pinned the boiler at 100 %
 # while the heads were throttling the surplus away.
 OPT_BOILER_PI_BAND = "boiler_pi_band"
+# Boiler pauses (0.12.9). The boiler goes off once the worst room is less than
+# OFF_BELOW short of its target (0.0 = every room on target, as before), and
+# each state is held a minimum time: fewer ignitions, longer real pauses. A room
+# that falls BOILER_FORCE_ON_DIFF short ends a pause early.
+OPT_BOILER_OFF_BELOW = "boiler_off_below"
+OPT_BOILER_MIN_OFF = "boiler_min_off_min"
+OPT_BOILER_MIN_ON = "boiler_min_on_min"
+BOILER_FORCE_ON_DIFF = 0.5
 # Ids of the branches whose hardware the schedule has let go of: such a branch
 # runs as if it had no zone control at all, its pump following the boiler.
 # Kept apart from OPT_BRANCHES so that flipping it does not rebuild anything.
@@ -103,6 +111,9 @@ DEFAULTS: dict = {
     OPT_BOILER_HEADS: [],
     OPT_BOILER_PI: False,
     OPT_BOILER_PI_BAND: 0.25,
+    OPT_BOILER_OFF_BELOW: 0.0,
+    OPT_BOILER_MIN_OFF: 15,
+    OPT_BOILER_MIN_ON: 10,
     OPT_BRANCHES_RELEASED: [],
 }
 

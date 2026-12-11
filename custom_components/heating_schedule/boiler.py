@@ -55,6 +55,15 @@ learns from that average minus a tolerance, "Boiler PI Tolerance" (0.25 C by
 default, a little over the zone pumps' 0.2 C hysteresis): within it the power
 is slowly taken down, past it put back.
 
+Pauses (0.12.9). The switch used to follow max_diff >= 0 on every pass: the
+boiler went off only while every room was above its target and came back the
+moment one dipped, so a pause lasted minutes and each one cost a slow
+re-ignition. Now it goes off once the worst room is less than "Boiler Off
+Below" short (0.0 = the old rule), and each state is held: "Boiler Min Off"
+(15 min) before it may come back, "Boiler Min On" (10 min) before it may go off
+again. A room BOILER_FORCE_ON_DIFF short ends a pause early; keep-on, summer
+and control off are never held. The timers start afresh after a restart.
+
 Earlier versions read a separate list of room sensors of their own. That list
 duplicated what the climate entities already knew, and comparing against the
 bare schedule target meant a room's offset was ignored: a room driven to
@@ -75,9 +84,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import (
+    BOILER_FORCE_ON_DIFF,
     DOMAIN,
     OPT_BOILER_ENABLED,
     OPT_BOILER_KEEP_ON,
+    OPT_BOILER_MIN_OFF,
+    OPT_BOILER_MIN_ON,
+    OPT_BOILER_OFF_BELOW,
     OPT_BOILER_PI,
     OPT_BOILER_PI_BAND,
     OPT_BOILER_POWER_ENTITY,
@@ -136,6 +149,42 @@ class BoilerController:
         self._hist: deque[tuple[float, float, float]] = deque()
         self._prev_diff: float | None = None
         self._avg_diff: float | None = None
+        # The switch state this controller decided, and since when (monotonic).
+        self._sw: str | None = None
+        self._sw_since = 0.0
+        self._hold_left_s = 0.0
+
+    @staticmethod
+    def _opt_float(opts: dict[str, Any], key: str, default: float) -> float:
+        try:
+            return float(opts.get(key, default))
+        except (TypeError, ValueError):
+            return default
+
+    def _decide_switch(
+        self, opts: dict[str, Any], max_diff: float, keep_on: bool
+    ) -> str:
+        """On/off with a threshold and minimum on/off times."""
+        now = time.monotonic()
+        off_below = self._opt_float(opts, OPT_BOILER_OFF_BELOW, 0.0)
+        want = "on" if (max_diff >= off_below or keep_on) else "off"
+        target = want
+        self._hold_left_s = 0.0
+        if self._sw is not None and want != self._sw and not keep_on:
+            held = now - self._sw_since
+            if self._sw == "off":
+                hold = self._opt_float(opts, OPT_BOILER_MIN_OFF, 15) * 60
+                if max_diff >= BOILER_FORCE_ON_DIFF:
+                    hold = 0.0                # a room is well short: no waiting
+            else:
+                hold = self._opt_float(opts, OPT_BOILER_MIN_ON, 10) * 60
+            if held < hold:
+                target = self._sw
+                self._hold_left_s = hold - held
+        if target != self._sw:
+            self._sw = target
+            self._sw_since = now
+        return target
 
     def _average(self, now: float, minutes: float, max_diff: float) -> float | None:
         """Time-weighted worst shortfall over the window; None while too short."""
@@ -223,12 +272,14 @@ class BoilerController:
             # Control is off: the user wants the boiler left to itself, so we
             # release it rather than forcing a state on the way out.
             _LOGGER.debug("Boiler control disabled, leaving the boiler alone")
+            self._sw = None                   # timers start afresh when it returns
             return dict(EMPTY_STATE)
 
         if opts.get(OPT_BOILER_SUMMER, False):
             # Summer means no heating at all. Returning early used to leave the
             # boiler running at whatever it happened to be, forever.
             _LOGGER.debug("Summer mode, shutting the boiler down")
+            self._sw = None
             await self._apply_switch(opts.get(OPT_BOILER_SWITCH_ENTITY), "off")
             await self._apply_pumps(opts.get(OPT_BOILER_PUMPS) or [], "off")
             return dict(EMPTY_STATE)
@@ -248,7 +299,7 @@ class BoilerController:
         base_power = clamped * 99 + 1
 
         keep_on = bool(opts.get(OPT_BOILER_KEEP_ON, False))
-        switch_target = "on" if (max_diff >= 0 or keep_on) else "off"
+        switch_target = self._decide_switch(opts, max_diff, keep_on)
 
         await self._async_load()
         integral = self._pi(
@@ -281,6 +332,7 @@ class BoilerController:
             ),
             "switch": switch_target,
             "keep_on": keep_on,
+            "hold_min": round(self._hold_left_s / 60, 1),
             "rooms": len(shortfalls),
             "active": True,
         }

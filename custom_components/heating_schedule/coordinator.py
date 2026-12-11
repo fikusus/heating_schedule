@@ -11,6 +11,7 @@ from typing import Any, Callable
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import (
+    async_call_later,
     async_track_state_change_event,
     async_track_time_change,
 )
@@ -137,6 +138,9 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._unsub_times: list[Callable[[], None]] = []
         self._unsub_states: Callable[[], None] | None = None
         self._unsub_options: Callable[[], None] | None = None
+        # Wakes the boiler up when a min on/off hold ends: the rooms may be
+        # quiet then, and nothing else would re-evaluate it.
+        self._unsub_hold: Callable[[], None] | None = None
         # Last shortfall row per device, with the monotonic time it was read.
         self._last_rows: dict[str, tuple[float, dict[str, Any]]] = {}
 
@@ -156,6 +160,9 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._unsub_options:
             self._unsub_options()
             self._unsub_options = None
+        if self._unsub_hold:
+            self._unsub_hold()
+            self._unsub_hold = None
 
     def _register_time_listeners(self) -> None:
         for unsub in self._unsub_times:
@@ -220,6 +227,11 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.hass.async_create_task(self.async_refresh())
 
     @callback
+    def _async_hold_ended(self, _now) -> None:
+        self._unsub_hold = None
+        self.hass.async_create_task(self.async_request_refresh())
+
+    @callback
     def _async_source_changed(self, _event) -> None:
         self.hass.async_create_task(self.async_request_refresh())
 
@@ -276,6 +288,14 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 [row["diff"] for row in demand if row.get("boiler", True)],
                 main_phase,
             )
+            if self._unsub_hold:
+                self._unsub_hold()
+                self._unsub_hold = None
+            hold_min = boiler_state.get("hold_min") or 0
+            if hold_min > 0:
+                self._unsub_hold = async_call_later(
+                    self.hass, hold_min * 60 + 5, self._async_hold_ended
+                )
 
         return {
             "main_phase": main_phase,

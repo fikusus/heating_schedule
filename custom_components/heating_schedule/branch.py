@@ -49,6 +49,21 @@ _LOGGER = logging.getLogger(__name__)
 _UNUSABLE = ("unavailable", "unknown")
 
 
+def readable_sensors(hass: HomeAssistant, entity_ids) -> tuple[str, ...]:
+    """The sensors of a set that give a number right now."""
+    out: list[str] = []
+    for entity_id in entity_ids or []:
+        state = hass.states.get(entity_id)
+        if state is None or state.state in _UNUSABLE:
+            continue
+        try:
+            float(state.state)
+        except (TypeError, ValueError):
+            continue
+        out.append(entity_id)
+    return tuple(out)
+
+
 def read_min_temperature(hass: HomeAssistant, entity_ids) -> float | None:
     """Coldest readable sensor of a set, or None if none can be read.
 

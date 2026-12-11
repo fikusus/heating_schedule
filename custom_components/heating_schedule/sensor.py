@@ -10,7 +10,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -100,6 +100,15 @@ SENSOR_SPECS: list[dict[str, Any]] = [
         "data_path": ("boiler", "max_diff_avg"),
         "kind": "temperature",
     },
+    {
+        # Minutes the boiler switch is still held in its state by
+        # "Boiler Min Off" / "Boiler Min On"; 0 when it follows the rooms.
+        "key": "boiler_hold",
+        "name": "Boiler Hold",
+        "icon": "mdi:timer-sand",
+        "data_path": ("boiler", "hold_min"),
+        "kind": "minutes",
+    },
 ]
 
 
@@ -145,6 +154,9 @@ class HeatingScheduleSensor(
             self._attr_device_class = SensorDeviceClass.TEMPERATURE
             self._attr_state_class = SensorStateClass.MEASUREMENT
             self._attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+        elif spec["kind"] == "minutes":
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+            self._attr_native_unit_of_measurement = UnitOfTime.MINUTES
         elif spec["kind"] == "power":
             self._attr_state_class = SensorStateClass.MEASUREMENT
             self._attr_native_unit_of_measurement = "%"
