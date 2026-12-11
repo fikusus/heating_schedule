@@ -55,7 +55,10 @@ import time
 from collections import deque
 from typing import Any
 
-GAS_MIN = 1.65
+GAS_MIN = 1.65                   # the command's floor (GAS_MAP); the real one is learned
+GMIN_LO, GMIN_HI = 1.55, 2.0     # bounds of the learned burner minimum
+LOW_ZONE = 0.25                  # this far above the minimum the command hardly moves the burner
+ZONE_CALL_S = 3600               # a pump on this long without a break is calling for heat
 GAS_ABS_MAX = 3.62
 # (HS %, m3/h) measured on 2026-12-10/11 with the flow below the knob's cap.
 GAS_MAP: list[tuple[float, float]] = [
@@ -116,6 +119,9 @@ class BoilerV3:
         self.sw_since = 0.0             # wall clock
         self.last_on_s = 15 * 60.0
         self.u = GAS_MIN
+        self.gmin = GAS_MIN             # learned: gas at the burner's minimum
+        self._sat_since: float | None = None
+        self._pump_since: dict[str, float] = {}
         self._last_t: float | None = None
         self._ema: dict[str, tuple[float, float]] = {}
         self._duty: dict[str, tuple[float, float]] = {}
@@ -151,6 +157,7 @@ class BoilerV3:
             "sw_since": self.sw_since,
             "last_on_s": round(self.last_on_s),
             "burn": None if self._burn is None else round(self._burn, 3),
+            "gmin": round(self.gmin, 3),
             "freeze_dir": self._freeze_dir,
             "freeze_until": self._freeze_until,
             "flow_max": {str(k): v for k, v in self._flow_max.items()},
@@ -160,6 +167,10 @@ class BoilerV3:
         if not data:
             return
         self.B = _f(data.get("B"))
+        if "gmin" not in data and self.B is not None and self.B < GAS_MIN + LOW_ZONE:
+            # Saved by 0.14.1, whose base wound down against the minimum.
+            self.B = GAS_MIN + LOW_ZONE
+            data = dict(data, mode="cont")
         if data.get("mode") in ("cont", "pulse"):
             self.mode = data["mode"]
         if data.get("sw") in ("on", "off"):
@@ -169,6 +180,9 @@ class BoilerV3:
         b = _f(data.get("burn"))
         if b is not None:
             self._burn = max(0.0, min(1.0, b))
+        g = _f(data.get("gmin"))
+        if g is not None:
+            self.gmin = max(GMIN_LO, min(GMIN_HI, g))
         try:
             self._freeze_dir = int(data.get("freeze_dir") or 0)
         except (TypeError, ValueError):
@@ -241,6 +255,7 @@ class BoilerV3:
             self._ign_at = None
             self._neg_since = self._hot_min_since = self._force_since = None
             self._abn_since = None
+            self._sat_since = None
             self._last_learn = now            # first learning step in 10 min
             self._prev_targets = {}
 
@@ -250,7 +265,7 @@ class BoilerV3:
             self.B = max(GAS_MIN, min(3.0, seed))
             save = True
         if self._burn is None:
-            self._burn = min(1.0, self.B / GAS_MIN)
+            self._burn = min(1.0, self.B / self.gmin)
         cap = self.flow_cap(now)
 
         # Rooms: signed, smoothed, the silent ones left out.
@@ -304,6 +319,7 @@ class BoilerV3:
 
         # Zone pumps: their duty over ~2 h, and the feed-forward on a flip.
         u_z = 0.0
+        zone_call: list[str] = []
         for r in rows:
             if not r.get("zone"):
                 continue
@@ -315,6 +331,21 @@ class BoilerV3:
                 d = prev[1] + (1 - math.exp(-(now - prev[0]) / TAU_DUTY_S)) * (on - prev[1])
             self._duty[r["key"]] = (now, d)
             u_z += zone_ff * (on - d)
+            # A pump that has run for an hour without a break while its zone
+            # is still 0.15 short (raw: the comfort offset is not taken off)
+            # is a room short, whatever the offset says.
+            if not on or gap:
+                self._pump_since.pop(r["key"], None)
+            elif r["key"] not in self._pump_since:
+                self._pump_since[r["key"]] = now
+            raw = self._ema[r["key"]][1]
+            if (
+                on and now - self._pump_since.get(r["key"], now) >= ZONE_CALL_S
+                and r["key"] in fresh_keys and 0.15 <= raw < 0.2 + delta
+            ):
+                R += 1
+                hot_room = True
+                zone_call.append(r["key"])
 
         sw_on = self.sw == "on"
         if dt > 0:
@@ -390,30 +421,86 @@ class BoilerV3:
             and gas < self.u - 0.25
         )
 
+        # Not following upwards wherever the flow is: ten minutes with the gas
+        # well under the command (the knob holds the flow, or the map is off).
+        w10 = [x for x in self._samples if now - x[0] <= 630]
+        if len(w10) >= 8 and all(
+            x[4] and x[2] is not None and 1.2 < x[2] < x[1] - 0.45 for x in w10
+        ):
+            saturated = True
+
+        if saturated and R >= 1:
+            if self._sat_since is None:
+                self._sat_since = now
+        else:
+            self._sat_since = None
+        on_for = now - self.sw_since if sw_on else 0.0
+
         # Learning, every 10 min.
         if now - self._last_learn >= LEARN_EVERY_S:
             self._last_learn = now
+            # The burner's real minimum: ten steady minutes with the command
+            # at minimum and nothing else going on. Down fast, up slowly -- a
+            # cooker ring only ever adds.
+            win = w10
+            gs = [x[2] for x in win]
+            if (
+                len(win) >= 8 and not abn and not recent_dhw and on_for >= 1200
+                and all(x[4] and x[1] <= pct_to_gas(13) for x in win)
+                and all(g is not None and g > 1.2 for g in gs)
+                and max(gs) - min(gs) <= 0.08
+            ):
+                med = sorted(gs)[len(gs) // 2]
+                if GMIN_LO - 0.1 <= med <= GMIN_HI + 0.1:
+                    g0 = self.gmin
+                    self.gmin += (0.5 if med < self.gmin else 0.15) * (med - self.gmin)
+                    self.gmin = max(GMIN_LO, min(GMIN_HI, self.gmin))
+                    save = save or abs(self.gmin - g0) >= 0.01
             if learn_phase and not recent_dhw and not self._freeze_dir and not emergency:
                 B0 = self.B
                 soft = kind == "soft"
                 # One room short while the house as a whole is warm (a sensor
                 # on an outside wall) must not push the base up for ever; a
                 # boost may not wind it up faster than one step.
-                if R >= 1 and E > -0.05 and burning and not saturated and not soft:
-                    self.B += 0.03 * min(R, 1 if boost else 3)
-                elif R >= 1 and E <= -0.1:
-                    self.B -= 0.02
-                elif R == 0 and E <= 0:
-                    self.B -= 0.05 if E <= -0.15 else 0.02
-                if (
+                # Near the burner's minimum a lower base changes nothing in
+                # the boiler, so taking it down there needs a real surplus
+                # (rooms over target without the comfort offset): otherwise
+                # the base winds down against the stop and falls into PULSE.
+                # (The learned flow cap is the last hours' highest flow less
+                # 2 K, so any steady flow is "at the cap": at minimum it only
+                # counts together with rooms over target. A real cap at
+                # minimum ends in a flame-out, which is counted below.)
+                low = self.B <= self.gmin + LOW_ZONE + 1e-9
+                hot_min = (
                     self._hot_min_since is not None
-                    and now - self._hot_min_since >= 900 and E <= 0
-                ):
+                    and now - self._hot_min_since >= 900 and E_raw <= -0.05
+                )
+                up = E > -0.05 or (bool(zone_call) and E_raw > -0.05)
+                if R >= 1 and up and burning and not saturated and not soft:
+                    self.B += 0.03 * min(R, 1 if boost else 3)
+                elif R >= 1:
+                    # A room really short: the base comes down only if the
+                    # rest of the house is over target by more than that.
+                    if E_raw <= -0.1:
+                        self.B -= 0.02
+                elif low:
+                    if E_raw <= -0.05:
+                        self.B -= 0.05 if E_raw <= -0.15 else 0.02
+                elif E <= 0:
+                    self.B -= 0.05 if E <= -0.15 else 0.02
+                if hot_min:
                     self.B -= 0.05
+                # An hour of burning at minimum with no surplus: the house
+                # takes at least the minimum, whatever the base wound down to.
+                if (
+                    on_for >= 3600 and burning and not hot_min and not soft
+                    and E_raw >= -0.05 and self.B < self.gmin
+                ):
+                    self.B = min(self.gmin, self.B + 0.05)
                 # In PULSE the base follows the real duty -- unless the burner
                 # has hardly been off, then the house needs more than minimum.
                 if self.mode == "pulse" and self._burn < 0.9:
-                    self.B += 0.1 * (self._burn * GAS_MIN - self.B)
+                    self.B += 0.1 * (self._burn * self.gmin - self.B)
                 self.B = max(B_MIN, min(B_MAX, self.B))
                 save = save or abs(self.B - B0) > 1e-6
 
@@ -425,9 +512,9 @@ class BoilerV3:
         self._cutoff_seen = cutoff
 
         # Mode.
-        if self.B >= 1.05 * GAS_MIN:
+        if self.B >= 1.05 * self.gmin:
             self.mode = "cont"
-        elif self.B < 0.95 * GAS_MIN:
+        elif self.B < 0.95 * self.gmin:
             self.mode = "pulse"
 
         # Switch. The over-temperature pause looks at the house without the
@@ -449,7 +536,7 @@ class BoilerV3:
             want = held >= 900 and (E >= 0.03 or hot_room or E_now >= 0.10)
             want = want or (force_now and held >= 480)
             if self.mode == "pulse":
-                d = max(0.05, min(1.0, self.B / GAS_MIN))
+                d = max(0.05, min(1.0, self.B / self.gmin))
                 off_len = max(900.0, min(2700.0, self.last_on_s * (1 - d) / d))
                 want = want or held >= off_len
             if want:
@@ -517,6 +604,11 @@ class BoilerV3:
             "v3_frozen": bool(self._freeze_dir),
             "v3_duty": round(self._burn, 2),
             "v3_flow_cap": round(cap, 1),
+            "v3_gas_min": round(self.gmin, 2),
+            "v3_zone_call": zone_call,
+            # Rooms short while the boiler gives less than asked at the flow
+            # cap for half an hour: only the knob can give more.
+            "v3_limited": self._sat_since is not None and now - self._sat_since >= 1800,
             "hold_min": round(hold / 60, 1),
         }
         return target, gas_to_pct(self.u), save

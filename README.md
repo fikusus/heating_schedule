@@ -209,6 +209,18 @@ gas, ~14 kW). Takes precedence over "Boiler Smart" and the PI while on.
   After a restart or a spell with control off the averages start afresh and
   the first learning step waits 10 min; every ignition starts at the base.
 
+- 0.14.2: the burner's real minimum is learned from the meter (ten steady
+  minutes at the minimum command; `v3_gas_min`). Near that minimum a lower base
+  changes nothing in the boiler, so the base only comes down there on a real
+  surplus (rooms over target without the comfort offset, a flame-out, a target
+  drop); after an hour of burning without surplus it climbs back to the minimum.
+  PULSE thus needs a house that is really too warm at minimum. A pump zone
+  running an hour without a break while 0.15 °C short counts as a room short
+  (`v3_zone_call`). If the boiler gives well under the command for 10 min the
+  base stops rising; half an hour of that with rooms short sets `v3_limited`
+  (only the knob can give more). A 0.14.1 state with a wound-down base is
+  reseeded to 1.9 m³/h, CONT.
+
 Sensors `*_boiler_v3_base`, `*_boiler_v3_gas`, `*_boiler_v3_mode` (with the
 details, the learned flow cap among them, as attributes) show what it does.
 
