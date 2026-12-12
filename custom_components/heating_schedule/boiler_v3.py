@@ -79,11 +79,17 @@ GMIN_LO, GMIN_HI = 1.55, 2.0     # bounds of the learned burner minimum
 LOW_ZONE = 0.25                  # this far above the minimum the command hardly moves the burner
 ZONE_CALL_S = 3600               # a pump on this long without a break is calling for heat
 GAS_ABS_MAX = 3.62
-# (HS %, m3/h) measured on 2026-12-10/11 with the flow below the knob's cap.
+# (HS %, m3/h): the burner's ceiling for a command, measured on 2026-12-10/11
+# with the flow below the knob's cap. The 1-2-4 input asks for power (Bosch FR 50
+# manual: "geforderte Heizleistung" only over 1-2-4). Scale of the SmartTherm
+# from 0.15.0: 1 % = PWM 0.26 (burner minimum), 100 % = PWM 0.70 (full power);
+# before it, 100 % = PWM 1.00 and the burner was full at ~60 %.
 GAS_MAP: list[tuple[float, float]] = [
-    (1.0, 1.65), (17.0, 2.0), (26.0, 2.2), (38.0, 2.95), (50.0, 3.45),
-    (60.0, 3.62),
+    (1.0, 1.65), (28.0, 2.0), (43.0, 2.2), (63.0, 2.95), (83.0, 3.45),
+    (100.0, 3.62),
 ]
+# Commands up to this hardly move the burner off its minimum (old 13 %, new 21 %).
+AT_MIN_GAS = 1.91
 
 TAU_HEAD_S = 20 * 60
 TAU_ZONE_S = 45 * 60
@@ -508,7 +514,7 @@ class BoilerV3:
         boost = self._boost_until > now
 
         # Knob cap reached while at minimum: the house takes less than minimum.
-        at_min = self.u <= pct_to_gas(13)
+        at_min = self.u <= AT_MIN_GAS
         if sw_on and at_min and flow is not None and flow >= cap:
             if self._hot_min_since is None:
                 self._hot_min_since = now
@@ -544,7 +550,7 @@ class BoilerV3:
             gs = [x[2] for x in win]
             if (
                 len(win) >= 8 and not abn and not recent_dhw and on_for >= 1200
-                and all(x[4] and x[1] <= pct_to_gas(13) for x in win)
+                and all(x[4] and x[1] <= AT_MIN_GAS for x in win)
                 and all(g is not None and g > 1.2 for g in gs)
                 and max(gs) - min(gs) <= 0.08
             ):

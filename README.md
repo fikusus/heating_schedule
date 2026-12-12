@@ -241,6 +241,14 @@ gas, ~14 kW). Takes precedence over "Boiler Smart" and the PI while on.
   most), and one starved room can neither arm nor hold it. The flow cap is the
   highest flow of the last 24 h, so a night at minimum no longer reads as a
   lower knob.
+- 0.15.0: the power command is in the SmartTherm's new scale, where 100 % is
+  the burner's full power: calibrate_linear `1 -> 0.26`, `100 -> 0.70` (it was
+  `100 -> 1.00`, and the burner was already full at ~60 %). The 1-2-4 input
+  asks for power (Bosch FR 50: "geforderte Heizleistung" only over 1-2-4); the
+  table of the burner's ceiling per command moved with the scale: 1 % 1.65,
+  28 % 2.0, 43 % 2.2, 63 % 2.95, 83 % 3.45, 100 % 3.62 m3/h. Flash the
+  SmartTherm with the new calibration together with this release. Nothing
+  changes in m3/h: "V3 Max Gas" 3.0 is now about 65 %.
 
 Sensors `*_boiler_v3_base`, `*_boiler_v3_gas`, `*_boiler_v3_mode` (with the
 details, the learned flow cap among them, as attributes) show what it does.
