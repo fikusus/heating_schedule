@@ -1,4 +1,4 @@
-"""Boiler algorithm v3 (0.14.0-0.14.3): a learned base load in gas units, no weather.
+"""Boiler algorithm v3 (0.14.0-0.14.4): a learned base load in gas units, no weather.
 
 Why. The burner cannot go below ~1.65 m3/h (~14 kW). In a frost the house needs
 more than that and a pause is only paid back later at high power; in a thaw it
@@ -50,6 +50,18 @@ arrived, and after a drop the burner is paused as soon as the house reads 0.2
 over the new targets (no 20 min wait): coasting down is not surplus, the base
 is left alone.
 
+0.14.4 (the night of 12-11/12, the first whole-house setback under v3):
+PULSE no longer switches off on the averages alone -- the house must also be on
+its aim right now and no room short right now (the zones' 45 min averages
+remembered a warm hour while bedroom and 2F were 0.4 under) -- and a burn lasts
+what the duty asks for with a 15 min pause, 900·d/(1-d) s (12 min..3 h), unless
+the house is really over. The base that held the day's targets is remembered at
+the evening drop and given back at the morning rise (the night's base is the
+night's: the walls feed the rooms and it winds down). The boost after a rise
+lasts until the rooms arrive (4 h at most), and one starved room can neither
+re-arm it nor hold it. The flow cap is the highest flow of 24 h, not 6: a night
+at minimum is not a lower knob.
+
 The gas meter never feeds the power: it also serves DHW and the cooker. It is
 only used to recognise when the boiler is not following the command (DHW draw,
 soft start) -- then learning is frozen and the command held.
@@ -82,7 +94,7 @@ LEARN_EVERY_S = 600
 B_MIN, B_MAX = 0.4, 3.2
 FLOW_CAP_DEFAULT = 52.0          # pipe sensor at knob "3", until learned
 FLOW_CAP_LO, FLOW_CAP_HI = 40.0, 75.0
-FLOW_CAP_HOURS = 6
+FLOW_CAP_HOURS = 24              # a night at minimum must not pass for a lower knob
 FLOW_CAP_MARGIN = 2.0
 GAP_S = 600.0
 EMERGENCY_DIFF = 1.0
@@ -91,6 +103,12 @@ FORCE_DIFF = 0.6
 FREEZE_S = 4 * 3600              # a target change freezes the base this long at most
 RECOVER_S = 90 * 60              # a raised target is given this long (the boost's length)
 COAST_MIN_ON_S = 720             # the burner's shortest run before a coast pause
+PULSE_ON_MIN_S, PULSE_ON_MAX_S = 720.0, 3 * 3600.0
+PULSE_OFF_MIN_S = 900.0
+BOOST_MAX_S = 4 * 3600           # a boost after a rise: until the rooms arrive, this at most
+BDAY_MAX_AGE_S = 16 * 3600       # the day's base is given back within this long
+BDAY_MIN_DROP = 0.45             # ... after a drop of at least this much on average (not one room's)
+BDAY_SLACK = 0.1
 
 
 def pct_to_gas(p: float) -> float:
@@ -155,6 +173,12 @@ class BoilerV3:
         self._fz_short: float | None = None      # the house's shortfall a learning step ago
         self._freeze_dir = 0
         self._freeze_until = 0.0
+        # The base that held the day's targets, kept through the night: its
+        # value, when it was taken, the targets' mean move since, the lowest.
+        self.B_day: float | None = None
+        self._bday_at = 0.0
+        self._bday_dt = 0.0
+        self._bday_low = 0.0
         # Highest burning flow per wall-clock hour: the knob's cap is learned.
         self._flow_max: dict[int, float] = {}
         self.info: dict[str, Any] = {}
@@ -173,6 +197,10 @@ class BoilerV3:
             "freeze_dir": self._freeze_dir,
             "freeze_until": self._freeze_until,
             "flow_max": {str(k): v for k, v in self._flow_max.items()},
+            "B_day": None if self.B_day is None else round(self.B_day, 3),
+            "bday_at": self._bday_at,
+            "bday_dt": round(self._bday_dt, 3),
+            "bday_low": round(self._bday_low, 3),
         }
 
     def load(self, data: dict[str, Any] | None) -> None:
@@ -200,6 +228,10 @@ class BoilerV3:
         except (TypeError, ValueError):
             self._freeze_dir = 0
         self._freeze_until = _f(data.get("freeze_until")) or 0.0
+        self.B_day = _f(data.get("B_day"))
+        self._bday_at = _f(data.get("bday_at")) or 0.0
+        self._bday_dt = _f(data.get("bday_dt")) or 0.0
+        self._bday_low = _f(data.get("bday_low")) or 0.0
         for k, v in (data.get("flow_max") or {}).items():
             fv = _f(v)
             try:
@@ -213,7 +245,8 @@ class BoilerV3:
 
     def flow_cap(self, now: float) -> float:
         """The knob's cap as the pipe sensor sees it: the highest flow of the
-        last FLOW_CAP_HOURS hours of burning, less FLOW_CAP_MARGIN (the plateau
+        last FLOW_CAP_HOURS hours of burning (a day: over 6 h a night at
+        minimum read as a cap of 41.5 C), less FLOW_CAP_MARGIN (the plateau
         sits ~1 K under the peaks, and "at the cap" must start a little below
         it). The default until a burning hours have been seen. Knob "3" gave
         peaks of 53.2-54.5 C -> ~52.3; knob 2.5 peaked at 50.6 -> 48.6."""
@@ -224,15 +257,15 @@ class BoilerV3:
         return max(FLOW_CAP_LO, min(FLOW_CAP_HI, max(recent) - FLOW_CAP_MARGIN))
 
     def _note_flow(self, now: float, flow: float | None, burning: bool) -> bool:
-        if flow is None or not burning:
-            return False
         hour = int(now // 3600)
         changed = False
+        for h in [h for h in self._flow_max if hour - h >= FLOW_CAP_HOURS]:
+            del self._flow_max[h]             # also with the burner off
+            changed = True
+        if flow is None or not burning:
+            return changed
         if flow > self._flow_max.get(hour, -1e9):
             self._flow_max[hour] = round(flow, 2)
-            changed = True
-        for h in [h for h in self._flow_max if hour - h >= FLOW_CAP_HOURS]:
-            del self._flow_max[h]
             changed = True
         return changed
 
@@ -325,6 +358,12 @@ class BoilerV3:
         R = sum((v >= 0.2) + (v >= 0.4) for v in ebar)
         hot_room = any(v >= 0.2 for v in ebar)
         force_now = any(r["diff"] >= FORCE_DIFF for r in fresh)
+        # The house wants a boost when it is far short -- two rooms, or one
+        # with the average short as well. One starved room (a radiator with no
+        # flow) is not the house: more gas does not reach it.
+        force_house = force_now and (
+            sum(r["diff"] >= FORCE_DIFF for r in fresh) >= 2 or E >= 0.15
+        )
         # A room short right now by what "short" means for the averages: a
         # pause ends on it (a zone's 45 min average lags a cooling room by
         # 0.2-0.3 C), and a coast pause does not start.
@@ -344,7 +383,7 @@ class BoilerV3:
             )
             for r in fresh
         )
-        if force_now:
+        if force_house:
             if self._force_since is None:
                 self._force_since = now
         else:
@@ -415,12 +454,31 @@ class BoilerV3:
         )
         self._prev_targets.update(cur_t)
         if abs(dT) >= 0.09:
+            # The day's base: taken at a drop (the first step of it), given
+            # back as the targets come back. Through a night under lowered
+            # targets the base winds down with the walls feeding the rooms;
+            # what held the day's targets yesterday is the better start.
+            if self.B_day is not None and now - self._bday_at > BDAY_MAX_AGE_S:
+                self.B_day = None
+            if dT < 0 and self.B_day is None:
+                self.B_day = self.B
+                self._bday_at = now
+                self._bday_dt = self._bday_low = 0.0
+            if self.B_day is not None:
+                self._bday_dt += dT
+                self._bday_low = min(self._bday_low, self._bday_dt)
             self.B = max(B_MIN, min(B_MAX, self.B + 0.08 * dT))
+            if dT > 0 and self.B_day is not None:
+                if self._bday_low <= -BDAY_MIN_DROP:
+                    back = self.B_day - BDAY_SLACK + 0.08 * min(0.0, self._bday_dt)
+                    self.B = max(self.B, min(B_MAX, back))
+                if self._bday_dt >= -0.05:
+                    self.B_day = None
             self._freeze_dir = 1 if dT > 0 else -1
             self._freeze_until = now + FREEZE_S
             self._fz_short = None
             if dT >= 0.25 and not recent_dhw:
-                self._boost_until = now + 90 * 60
+                self._boost_until = now + BOOST_MAX_S     # ends when the rooms arrive
                 self._boost_since = now
             save = True
         # The freeze ends when the rooms have arrived (the averages were moved
@@ -444,7 +502,7 @@ class BoilerV3:
             self._boost_since = now
         if (
             self._boost_until > now and now - self._boost_since >= 600
-            and max(E, E_now) <= 0.1 and not force_now
+            and max(E, E_now) <= 0.1 and not force_house
         ):
             self._boost_until = 0.0
         boost = self._boost_until > now
@@ -599,7 +657,18 @@ class BoilerV3:
                 why = "pause"
         elif self.sw == "on":
             if self.mode == "pulse":
-                if held >= 720 and E <= -0.02 and not hot_room:
+                # A burn as long as the duty asks for with a 15 min pause,
+                # and off only with the house on its aim by the averages and
+                # right now, no room short right now. Really over (0.2, as
+                # for the pause of CONT): after the shortest run.
+                d = max(0.05, min(0.999, self.B / self.gmin))
+                on_len = max(PULSE_ON_MIN_S, min(PULSE_ON_MAX_S, PULSE_OFF_MIN_S * d / (1 - d)))
+                over = E_raw <= -0.2 and E_now + delta <= -0.2
+                if (
+                    held >= (PULSE_ON_MIN_S if over else on_len)
+                    and E <= -0.02 and E_now <= -0.02
+                    and not hot_room and not short_now
+                ):
                     target = "off"
             elif (
                 self._freeze_dir < 0 and held >= COAST_MIN_ON_S

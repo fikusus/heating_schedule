@@ -232,6 +232,16 @@ gas, ~14 kW). Takes precedence over "Boiler Smart" and the PI while on.
   17 °C floor always acts). The mode sensor shows v3_gas_min, v3_zone_call
   and v3_limited.
 
+- 0.14.4: PULSE no longer pauses on the averages alone: the house must also
+  be on its aim right now with no room short, and a burn lasts as long as the
+  duty asks for (12 min to 3 h) with a 15 min pause, so a night near the
+  minimum has fewer starts and no sag in the pump zones. The base that held
+  the day's targets is remembered at the evening drop and given back at the
+  morning rise. The boost after a rise lasts until the rooms arrive (4 h at
+  most), and one starved room can neither arm nor hold it. The flow cap is the
+  highest flow of the last 24 h, so a night at minimum no longer reads as a
+  lower knob.
+
 Sensors `*_boiler_v3_base`, `*_boiler_v3_gas`, `*_boiler_v3_mode` (with the
 details, the learned flow cap among them, as attributes) show what it does.
 
