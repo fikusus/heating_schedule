@@ -1,4 +1,4 @@
-"""Boiler algorithm v3 (0.14.0-0.14.4): a learned base load in gas units, no weather.
+"""Boiler algorithm v3 (0.14.0-0.15.2): a learned base load in gas units, no weather.
 
 Why. The burner cannot go below ~1.65 m3/h (~14 kW). In a frost the house needs
 more than that and a pause is only paid back later at high power; in a thaw it
@@ -17,6 +17,7 @@ allowed. v3 replaces it:
     R     = Σ [ē_i >= 0.2] + [ē_i >= 0.4]
 
     B     learned base load, m3/h of gas: the gas that holds the targets.
+          (Steps as of 0.14; from 0.15.2 see the end of this text.)
           Every 10 min in a settled phase, not during/after a DHW draw:
             R >= 1, burner on, not at the knob's flow cap   B += 0.03·min(R,3)
             R == 0 and E <= 0                                B -= 0.02 (0.05 if
@@ -82,6 +83,35 @@ A target moved in less than half of the rooms (the bedroom's own schedule)
 leaves those rooms out of the learning until they arrive instead of freezing
 it. The averages, the boost, the command and the timers are saved and taken
 back after a restart shorter than 10 min.
+
+0.15.2 (the afternoon of 12-12: the base wound up 1.71 -> 2.40 in 2 h for two
+rooms, then came down 0.02 per 10 min for 3 h with every room on target, the
+heads closing and the boiler at the knob's flow plateau).
+That was half a turn of a slow cycle: the base was an integrator driven by the
+number of short rooms (0.03..0.09 per 10 min) with the rooms answering 40 min
+and more later, so it ran through the whole recovery and then had to come all
+the way back; a synthetic house showed the base swinging 0.5..0.65 m3/h with a
+period of 4-5 h. A house is an integrator itself: the base on top of it has to
+be slow and the quick part has to be in the command.
+  The command answers at once and forgets at once: a surplus of the house's
+mean takes 2 m3/h per C off it (up to 0.5; it was 1 and 0.2), and a room more
+than 0.1 short of its aim puts 2 m3/h per C on it (up to 0.5) whatever the
+mean says -- that is how a short room is answered now, not by the base.
+  The base follows the house's mean: 0.10 m3/h per C per learning step, up
+(0.03 at most; a room short counts as the house 0.2 short, so 0.02 a step; not
+within 0.03 of the aim) and down (in proportion to the surplus, where the
+rooms will be in an hour at their present trend, no more than the neediest
+room's margin to "short" allows; 0.02 at most outside the guards below). Only
+a house 0.25 short on average and not getting closer winds it up as before
+(0.03 per short room): that is a frost, not a cycle.
+While the rooms are coming down by themselves (0.01 C in 10 min) the base does
+not fall, as it does not rise while they close in.
+  The knob's plateau: ten steady minutes at the flow cap with the burner
+giving 0.10 less than asked. What is asked above the burner there is not heat:
+with no room short it is taken off the base (all but 0.05, 0.10 a step at
+most; only with the burner on for 20 min, in CONT, no boost, no dip / draw /
+soft start in the last 10 min, 20 min after a restart, and not below the dead
+zone of the minimum); with rooms short the base rises one step in 30 min.
 
 The gas meter never feeds the power: it also serves DHW and the cooker. It is
 only used to recognise when the boiler is not following the command (DHW draw,
@@ -155,6 +185,27 @@ FLAMEOUT_DROP = 1.5              # K in 2 min: a flame-out, not the meter (a rea
 SAT_FORGET_S = 900               # "limited" survives this long without the sign of it
 BURN_CONT = 0.95                 # PULSE with the burner on this share of the time is CONT
 ROOM_STEP = 0.25                 # a room's own target step that takes it out of the learning
+# 0.15.2
+DN_MAX = 0.06
+DN_LEAD = 6.0                    # steps (an hour): where the rooms will be at their present trend
+SINKING = 0.01                   # C in 10 min: the rooms are coming down, the base waits
+DN_SETTLE_S = 1200               # burner on / since a restart this long before the fast unwind
+DN_QUIET_S = 600                 # ... and this long since a dip, a draw or a soft start
+PLAT_GAP = 0.10                  # at the flow cap, the burner this far under the command: the knob's plateau
+PLAT_KEEP = 0.05                 # of that, this much is left in the base
+PLAT_MAX = 0.10                  # ... and no more than this is taken off in one step
+PLAT_UP_EVERY_S = 1800           # the base rises this often at the plateau
+KI_UP = 0.10                     # m3/h onto the base per C of the house's mean shortfall, each learning step
+KI_DN = 0.10                     # ... and off it per C of surplus
+UP_MAX = 0.03                    # the base's largest step up
+ROOM_E = 0.2                     # a room short counts as the house this far short
+KP_DN = 2.0                      # m3/h per C of the house's mean surplus
+P_DN_MAX = 0.5
+KP_ROOM = 2.0                    # m3/h per C of the neediest room over 0.1 short
+P_ROOM_MAX = 0.5
+FAR_E = 0.25                     # the house this far short on average and stuck: the base rises as before
+SURPLUS_CLIP = 0.15              # a room counts as this far over its target at most (a head closing late is not the house)
+UP_DEAD = 0.03                   # the house's mean this close to its aim: the base does not creep up
 
 
 def pct_to_gas(p: float) -> float:
@@ -237,6 +288,10 @@ class BoilerV3:
         # room -> (direction, until): its own target was moved, it is left
         # out of the learning until it arrives.
         self._room_fz: dict[str, tuple[int, float]] = {}
+        # 0.15.2
+        self._plateau = False                    # as of the last learning step
+        self._up_last = 0.0                      # when the base last rose
+        self._dn_step = 0.0                      # what the last learning step took off
         self.info: dict[str, Any] = {}
 
     # ------------------------------------------------------------ persistence
@@ -486,6 +541,10 @@ class BoilerV3:
         E_now = (sum(raw_now) / len(raw_now) if raw_now else 0.0) - delta
         ebar = [v - delta for v in ebar]
         E = E_raw - delta
+        # The surplus the boiler answers (0.15.2): a room far over its target
+        # is its head closing late or the sun, not the base; it counts as
+        # SURPLUS_CLIP over at most, so it cannot starve the rooms on their aim.
+        Es = (sum(max(-SURPLUS_CLIP - delta, v) for v in ebar) / len(ebar) if ebar else 0.0)
         R = sum((v >= 0.2) + (v >= 0.4) for v in ebar)
         hot_room = any(v >= 0.2 for v in ebar)
         force_now = any(r["diff"] >= FORCE_DIFF for r in fresh)
@@ -765,10 +824,31 @@ class BoilerV3:
                     save = save or abs(self.kdt - k0) >= 0.03
             # The rooms left out for their own target step do not count here.
             Eq, Eq_raw, Rq, callq = E, E_raw, R, bool(zone_call)
+            lv = ebar
+            Esq = Es
+            # The knob's plateau (0.15.2): ten steady minutes with the flow at
+            # the cap and the burner giving less than asked. More command buys
+            # nothing there, and what is asked above the burner is not heat.
+            us = sorted(x[1] for x in win)
+            plat_over = 0.0
+            if (
+                len(win) >= 8 and not abn and not recent_dhw and on_for >= DN_SETTLE_S
+                and all(
+                    x[4] and x[2] is not None and x[2] > 1.2 and x[3] is not None
+                    for x in win
+                )
+                and max(gs) - min(gs) <= 0.15
+                and min(x[3] for x in win) >= cap
+                and us[len(us) // 2] > self.gmin + LOW_ZONE
+            ):
+                plat_over = us[len(us) // 2] - sorted(gs)[len(gs) // 2]
+            self._plateau = plat_over >= PLAT_GAP
+            self._dn_step = 0.0
             if self._room_fz:
                 lv = [v for k, v in zip(ekeys, ebar) if k not in self._room_fz]
                 if lv:
                     Eq = sum(lv) / len(lv)
+                    Esq = sum(max(-SURPLUS_CLIP - delta, v) for v in lv) / len(lv)
                     Eq_raw = Eq + delta
                     callq = any(k not in self._room_fz for k in zone_call)
                     Rq = sum((v >= 0.2) + (v >= 0.4) for v in lv) + sum(
@@ -779,6 +859,10 @@ class BoilerV3:
             # base waits. With the stronger answer to a shortfall the base
             # would otherwise be wound up on every recovery.
             closing = self._fz_short is not None and short <= self._fz_short - CLOSING
+            # ... and the same on the way down (0.15.2): the rooms are already
+            # coming down, what was taken off is at work, the base waits.
+            sinking = self._fz_short is not None and short >= self._fz_short + SINKING
+            trend = 0.0 if self._fz_short is None else short - self._fz_short
             # A raised target the rooms have not reached in 90 min and are
             # no longer approaching (less than 0.03 C in 10 min): the base is
             # too low (a frost came overnight); it may rise, not fall.
@@ -811,19 +895,54 @@ class BoilerV3:
                     and now - self._hot_min_since >= 900 and Eq_raw <= -0.05
                 )
                 up = Eq > -0.05 or (callq and Eq_raw > -0.05)
+                down = 0.0
                 if Rq >= 1 and up and burning and not saturated and not soft:
-                    if not closing:
-                        self.B += 0.03 * min(Rq, 1 if boost else 3)
+                    if self._plateau and now - self._up_last < PLAT_UP_EVERY_S:
+                        pass                  # at the plateau: one step in 30 min
+                    elif not closing:
+                        if Eq >= FAR_E:
+                            self.B += 0.03 * min(Rq, 1 if boost else 3)
+                        else:
+                            e_up = max(Eq, ROOM_E * min(Rq, 1 if boost else 2))
+                            self.B += min(UP_MAX, KI_UP * e_up)
+                        self._up_last = now
                 elif Rq >= 1:
                     # A room really short: the base comes down only if the
                     # rest of the house is over target by more than that.
                     if Eq_raw <= -0.1:
-                        self.B -= 0.02
+                        down = 0.02
                 elif low:
                     if Eq_raw <= -0.05:
-                        self.B -= 0.05 if Eq_raw <= -0.15 else 0.02
+                        down = 0.05 if Eq_raw <= -0.15 else 0.02
+                elif Eq >= UP_DEAD:
+                    # No room short, the house a little under its aim: the
+                    # base takes over what the answer to the shortfall gives.
+                    if burning and not saturated and not soft and not closing and not self._plateau:
+                        self.B += min(UP_MAX, KI_UP * Eq)
                 elif Eq <= 0:
-                    self.B -= 0.05 if Eq <= -0.15 else 0.02
+                    down = min(0.02, KI_DN * max(0.0, -Esq))
+                    # 0.15.2: in proportion to the surplus -- the house's mean
+                    # over its aim, but no more than the neediest room is from
+                    # "short" (0.2): one room at its aim with the rest warm is
+                    # a house that can give up little. Only with the boiler
+                    # followed and nothing else going on, and one step does
+                    # not go below the dead zone of the minimum.
+                    if (
+                        burning and not abn and self.mode == "cont" and not boost
+                        and on_for >= DN_SETTLE_S
+                        and now - self._gap_at >= DN_SETTLE_S
+                        and now - self._abn_last >= DN_QUIET_S
+                        and self._catchup_until <= now
+                    ):
+                        margin = 0.2 - max(lv) if lv else 0.0
+                        fast = min(DN_MAX, KI_DN * (min(-Esq, margin) - DN_LEAD * trend))
+                        if self._plateau:
+                            fast = max(fast, min(PLAT_MAX, plat_over - PLAT_KEEP))
+                        fast = min(fast, self.B - (self.gmin + LOW_ZONE))
+                        down = max(down, fast)
+                if down > 0 and not sinking:
+                    self.B -= down
+                    self._dn_step = down
                 if hot_min:
                     self.B -= 0.05
                 # An hour of burning at minimum with no surplus: the house
@@ -940,6 +1059,7 @@ class BoilerV3:
         if gap or (target == "on" and prev_sw != "on"):
             self.u = max(GAS_MIN, min(max_gas, self.B))
         prev_u = self.u
+        answer = 0.0
         if target == "off":
             u = GAS_MIN
         elif emergency:
@@ -957,7 +1077,17 @@ class BoilerV3:
             base = self.B
             if self.mode == "pulse" and E > 0:
                 base = max(base, GAS_MIN)
-            prop = max(-0.2, E) if E <= 0 else min(P_UP_MAX, KP_UP * E)
+            # A room short is answered at once by the command, not by winding
+            # the base up (0.15.2). A surplus is taken off by the clipped
+            # mean, and no further than the neediest room is from "short".
+            worst = max(ebar) if ebar else 0.0
+            if E <= 0:
+                prop = -min(P_DN_MAX, KP_DN * max(0.0, min(-Es, 0.2 - worst)))
+            else:
+                prop = min(P_UP_MAX, KP_UP * E)
+            if worst > 0.1:
+                prop = max(prop, min(P_ROOM_MAX, KP_ROOM * (worst - 0.1)))
+            answer = prop
             u = base + prop + u_z
             if boost:
                 # The boost is a floor of +0.5 under the answer to the
@@ -997,6 +1127,9 @@ class BoilerV3:
             "v3_limited": self._sat_since is not None and now - self._sat_since >= 1800,
             "v3_room_frozen": sorted(self._room_fz),
             "v3_dt_gas": round(self.kdt, 2),
+            "v3_plateau": self._plateau,
+            "v3_unwind": round(self._dn_step, 3),
+            "v3_answer": round(answer, 2),
             "hold_min": round(hold / 60, 1),
         }
         return target, gas_to_pct(self.u), save

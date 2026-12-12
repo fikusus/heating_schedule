@@ -278,6 +278,27 @@ gas, ~14 kW). Takes precedence over "Boiler Smart" and the PI while on.
   minute.
   Not changed: the gas map (the burner's ceiling for a command, not its steady
   gas), the flow-cap estimate, the zone feed-forward.
+- 0.15.2 (the afternoon of 12-12: the base wound up 1.71 -> 2.40 in two hours
+  for two rooms and took three more to come down, with the heads closing and
+  the boiler at the knob's flow plateau). That was half a turn of a slow cycle:
+  the base was driven by the number of short rooms (0.03-0.09 m3/h per 10 min)
+  while the rooms answer 40 min later. Now the command answers at once and the
+  base only follows:
+  a surplus of the house's mean takes 2 m3/h per C off the command (up to 0.5;
+  it was 1 and 0.2), never past the neediest room's margin; a room more than
+  0.1 C short of its aim puts 2 m3/h per C on it (up to 0.5), whatever the mean
+  says (`v3_answer` shows the sum). The base moves 0.10 m3/h per C of the
+  mean's error per 10 min (a short room counts as the house 0.2 short: 0.02 a
+  step; 0.03 at most), not while the rooms are already moving the right way.
+  Only a house 0.25 C short on average and stuck winds it up as before.
+  A room far over its target (a head that closes late, the sun) counts as 0.15
+  over at most in that surplus: it cannot take the heat from rooms on their
+  aim. The over-temperature pause still looks at the plain mean.
+  The knob's plateau (`v3_plateau`): ten steady minutes at the flow cap with
+  the burner 0.10 m3/h under the command. What is asked above the burner there
+  is taken off the base (`v3_unwind` is the last step down), and with rooms
+  short the base rises once in 30 min instead of every 10.
+  No new options, nothing new in the saved state.
 
 Sensors `*_boiler_v3_base`, `*_boiler_v3_gas`, `*_boiler_v3_mode` (with the
 details, the learned flow cap among them, as attributes) show what it does.
