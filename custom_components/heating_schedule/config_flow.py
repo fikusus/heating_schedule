@@ -72,6 +72,7 @@ from .const import (
     OPT_BED_NIGHT_TEMP,
     OPT_BED_NIGHT_TO_DAY,
     OPT_BOILER_FLOW_TEMP_ENTITY,
+    OPT_BOILER_RETURN_TEMP_ENTITY,
     OPT_BOILER_GAS_FLOW_ENTITY,
     OPT_BOILER_HEADS,
     OPT_BOILER_POWER_ENTITY,
@@ -524,7 +525,11 @@ class HeatingScheduleOptionsFlow(OptionsFlow):
                     user_input.get(OPT_BOILER_POWER_ENTITY) or None
                 )
                 self._draft[OPT_BOILER_SWITCH_ENTITY] = switch_entity
-                for key in (OPT_BOILER_GAS_FLOW_ENTITY, OPT_BOILER_FLOW_TEMP_ENTITY):
+                for key in (
+                    OPT_BOILER_GAS_FLOW_ENTITY,
+                    OPT_BOILER_FLOW_TEMP_ENTITY,
+                    OPT_BOILER_RETURN_TEMP_ENTITY,
+                ):
                     self._draft[key] = user_input.get(key) or None
                 return await self._async_save_and_finish()
 
@@ -546,6 +551,10 @@ class HeatingScheduleOptionsFlow(OptionsFlow):
                 vol.Optional(
                     OPT_BOILER_FLOW_TEMP_ENTITY,
                     default=d.get(OPT_BOILER_FLOW_TEMP_ENTITY) or vol.UNDEFINED,
+                ): EntitySelector(EntitySelectorConfig(domain="sensor")),
+                vol.Optional(
+                    OPT_BOILER_RETURN_TEMP_ENTITY,
+                    default=d.get(OPT_BOILER_RETURN_TEMP_ENTITY) or vol.UNDEFINED,
                 ): EntitySelector(EntitySelectorConfig(domain="sensor")),
             }
         )

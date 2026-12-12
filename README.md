@@ -249,6 +249,35 @@ gas, ~14 kW). Takes precedence over "Boiler Smart" and the PI while on.
   28 % 2.0, 43 % 2.2, 63 % 2.95, 83 % 3.45, 100 % 3.62 m3/h. Flash the
   SmartTherm with the new calibration together with this release. Nothing
   changes in m3/h: "V3 Max Gas" 3.0 is now about 65 %.
+- 0.15.1 (after an independent review on the data of 12-10..12-12). The
+  boiler's own dips to minimum (its flow regulator: 4-25 min at ~1.6 m3/h under
+  a high command) were read as DHW draws. With the new option *Boiler return
+  temperature sensor* they are told apart: in a dip flow - return stays at
+  ~4.3 K per m3/h of gas (the ratio is learned, `v3_dt_gas`), in a draw it
+  collapses. A dip (`v3_abnormal: dip`) only stops the base and the command
+  from rising; nothing is frozen or held. Two minutes of zero gas on the meter
+  count as a flame-out only if the flow fell 1.5 K with them. Without the
+  return sensor DHW is recognised as before.
+  An emergency (full gas) now needs two rooms 1 C short, or one with the house
+  0.25 C short on average; never in the first 20 min after a restart; it lasts
+  at least 15 min and ends 0.2 C below where it started. The 17 C floor is
+  unchanged.
+  A shortfall is answered with 2 m3/h per C of the mean (up to +0.8) instead of
+  1 (up to +0.3), also in PULSE; the boost is a floor of +0.5 under that
+  answer, so the command never exceeds base + 0.8 as before. The base rises
+  only while the rooms are not getting closer (0.02 C per 10 min). PULSE with
+  the burner on 95 % of the time and the house under its aim becomes CONT. The
+  burner's minimum is learned only at commands <= 1.80.
+  A target step in fewer than half of the rooms (the bedroom's own schedule) no
+  longer freezes the base: those rooms are left out of the learning until they
+  arrive (`v3_room_frozen`). A rise during a DHW draw gets its boost.
+  `v3_limited` no longer restarts on a one-minute flicker.
+  Room averages, boost, command, DHW hold and timers are saved and survive a
+  restart shorter than 10 min. Targets are sent to the devices on change, again
+  after 5 min if a device shows another one, and every 30 min - not every
+  minute.
+  Not changed: the gas map (the burner's ceiling for a command, not its steady
+  gas), the flow-cap estimate, the zone feed-forward.
 
 Sensors `*_boiler_v3_base`, `*_boiler_v3_gas`, `*_boiler_v3_mode` (with the
 details, the learned flow cap among them, as attributes) show what it does.

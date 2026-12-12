@@ -77,7 +77,8 @@
           "boiler_power_entity": "Power-level number entity",
           "boiler_switch_entity": "On/off switch entity",
           "boiler_gas_flow_entity": "Gas flow sensor (m³/h) — v3 recognises DHW draws",
-          "boiler_flow_temp_entity": "Boiler flow temperature sensor — v3"
+          "boiler_flow_temp_entity": "Boiler flow temperature sensor — v3",
+          "boiler_return_temp_entity": "Boiler return temperature sensor — v3 tells DHW from the boiler's own dips"
         }
       },
       "boiler_pumps": {

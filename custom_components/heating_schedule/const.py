@@ -65,6 +65,8 @@ OPT_V3_STALE_MIN = "boiler_v3_stale_min"
 OPT_V3_COMFORT = "boiler_v3_comfort_offset"
 OPT_BOILER_GAS_FLOW_ENTITY = "boiler_gas_flow_entity"
 OPT_BOILER_FLOW_TEMP_ENTITY = "boiler_flow_temp_entity"
+# 0.15.1: v3 tells a DHW draw from the boiler's own dip to minimum by it.
+OPT_BOILER_RETURN_TEMP_ENTITY = "boiler_return_temp_entity"
 # Zone pumps (0.13.0): flips of different zones kept apart, and a zone that was
 # heating keeps its pump a while after the schedule pauses the boiler.
 OPT_ZONE_STAGGER = "zone_pump_stagger_min"
@@ -172,6 +174,7 @@ DEFAULTS: dict = {
     OPT_V3_COMFORT: 0.1,
     OPT_BOILER_GAS_FLOW_ENTITY: None,
     OPT_BOILER_FLOW_TEMP_ENTITY: None,
+    OPT_BOILER_RETURN_TEMP_ENTITY: None,
     OPT_ZONE_STAGGER: 5,
     OPT_ZONE_OVERRUN: 5,
     OPT_BRANCHES_RELEASED: [],

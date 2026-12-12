@@ -138,6 +138,7 @@ from .const import (
     OPT_BOILER_SUMMER,
     OPT_BOILER_SWITCH_ENTITY,
     OPT_BOILER_FLOW_TEMP_ENTITY,
+    OPT_BOILER_RETURN_TEMP_ENTITY,
     OPT_BOILER_GAS_FLOW_ENTITY,
     OPT_BOILER_V3,
     OPT_V3_COMFORT,
@@ -162,6 +163,10 @@ from .boiler_v3 import BoilerV3
 _PI_LEARN_PHASES = (PHASE_DAY, PHASE_NIGHT)
 _STORE_VERSION = 1
 _SAVE_DELAY_S = 60
+# v3's running state (room averages, boost, timers) changes every minute. It
+# is written this often at most, and at shutdown: a save is always pending,
+# so Home Assistant's final write takes the state as it is then.
+_SAVE_IDLE_S = 600
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -206,6 +211,7 @@ class BoilerController:
         self._sw_since = 0.0
         self._hold_left_s = 0.0
         self._v3 = BoilerV3()
+        self._save_due: float | None = None   # monotonic: when the pending write is due
 
     @staticmethod
     def _opt_float(opts: dict[str, Any], key: str, default: float) -> float:
@@ -370,14 +376,24 @@ class BoilerController:
                 self._save()
         return self._integral
 
-    def _save(self) -> None:
+    def _save(self, soon: bool = True) -> None:
+        """Schedule a write: in a minute after a change that matters, within
+        ten minutes otherwise. A later call never postpones a write that is
+        already due sooner (async_delay_save restarts its timer each time)."""
+        now = time.monotonic()
+        due = now + (_SAVE_DELAY_S if soon else _SAVE_IDLE_S)
+        if self._save_due is None or due < self._save_due:
+            self._save_due = due
         self._store.async_delay_save(
-            lambda: {
-                "integral": round(self._integral, 2),
-                "v3": self._v3.dump(),
-            },
-            _SAVE_DELAY_S,
+            self._save_data, max(1.0, self._save_due - now)
         )
+
+    def _save_data(self) -> dict[str, Any]:
+        self._save_due = None
+        return {
+            "integral": round(self._integral, 2),
+            "v3": self._v3.dump(),
+        }
 
     @property
     def integral(self) -> float:
@@ -512,9 +528,9 @@ class BoilerController:
             f(opts, OPT_V3_ZONE_FF, 0.2),
             f(opts, OPT_V3_STALE_MIN, 90) * 60,
             delta=max(0.0, min(0.5, f(opts, OPT_V3_COMFORT, 0.1))),
+            ret=self._read_float(opts.get(OPT_BOILER_RETURN_TEMP_ENTITY)),
         )
-        if changed:
-            self._save()
+        self._save(soon=changed)
         info = self._v3.info
         self._hold_left_s = info.get("hold_min", 0) * 60
         _LOGGER.debug("Boiler v3: %s -> %s %d%%", info, switch_target, power)

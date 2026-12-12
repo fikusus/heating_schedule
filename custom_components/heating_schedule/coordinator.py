@@ -154,6 +154,8 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._samples: dict[str, deque[tuple[float, float]]] = {}
         # Last shortfall row per device, with the monotonic time it was read.
         self._last_rows: dict[str, tuple[float, dict[str, Any]]] = {}
+        # Last target sent to each device, with the monotonic time.
+        self._sent: dict[str, tuple[float, float]] = {}
 
     async def async_setup(self) -> None:
         self._register_time_listeners()
@@ -382,6 +384,9 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 else:
                     self._keep_last_row(entity_id, now, summer, demand)
 
+            if not self._target_due(entity_id, target, state, now):
+                continue
+            self._sent[entity_id] = (now, target)
             tasks.append(
                 self.hass.services.async_call(
                     "climate",
@@ -398,6 +403,26 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     _LOGGER.warning("set_temperature failed: %s", r)
 
         return demand
+
+    def _target_due(
+        self, entity_id: str, target: float, state, now: float
+    ) -> bool:
+        """Whether the target has to be sent to this device now.
+
+        It used to go to every device on every pass -- once a minute with the
+        boiler's tick, also to battery heads over Zigbee. Now: when it
+        changes; again after TARGET_RETRY_S while the device still shows
+        another one (a lost command, a change made by hand); and every
+        TARGET_RESYNC_S regardless.
+        """
+        last = self._sent.get(entity_id)
+        if last is None or abs(last[1] - target) > 0.01:
+            return True
+        age = now - last[0]
+        shown = _as_float(state.attributes.get("temperature"))
+        if shown is None or abs(shown - target) > 0.01:
+            return age >= TARGET_RETRY_S
+        return age >= TARGET_RESYNC_S
 
     def _add_prediction(
         self, key: str, row: dict[str, Any], current: float, now: float,
@@ -486,6 +511,12 @@ class HeatingScheduleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._last_rows.pop(entity_id, None)
             return
         demand.append({**row, "stale": True})
+
+
+# A target the device does not show yet is sent again after this long, and
+# every device is given its target again this often (0.15.1).
+TARGET_RETRY_S = 300
+TARGET_RESYNC_S = 1800
 
 
 def _as_float(value: Any) -> float | None:
