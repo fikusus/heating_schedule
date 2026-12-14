@@ -1,4 +1,4 @@
-"""Boiler algorithm v3 (0.14.0-0.15.2): a learned base load in gas units, no weather.
+"""Boiler algorithm v3 (0.14.0-0.15.3): a learned base load in gas units, no weather.
 
 Why. The burner cannot go below ~1.65 m3/h (~14 kW). In a frost the house needs
 more than that and a pause is only paid back later at high power; in a thaw it
@@ -112,6 +112,20 @@ with no room short it is taken off the base (all but 0.05, 0.10 a step at
 most; only with the burner on for 20 min, in CONT, no boost, no dip / draw /
 soft start in the last 10 min, 20 min after a restart, and not below the dead
 zone of the minimum); with rooms short the base rises one step in 30 min.
+
+0.15.3 (the morning of 14-12: the bedroom's own schedule 20 -> 20.5 -> 21 at
+05:00 / 05:30 put the full +0.5 on the command in the same minute, 5 % -> 55 %,
+and the flow at the knob's cap from 05:25 with "limited" from 05:55).
+A room whose own target has just been raised is short by decision, not by
+failure -- it is already left out of the learning and of the emergency for
+that. Now it is also given time before the command answers it: its shortfall
+does not count for the answer to the neediest room in the first 45 min after
+the rise and comes in over the next 45 (the rise is given RECOVER_S as it is
+for the emergency), so a room that gets there at the base's power is not
+boosted and one that does not is answered as before. Only that term waits: the
+surplus is not taken off under such a room, the zone feed-forward, the boost
+of a house-wide rise, the emergency and the catch-up after a draw are as they
+were. Nothing new is saved (the time of the rise is in "room_fz").
 
 The gas meter never feeds the power: it also serves DHW and the cooker. It is
 only used to recognise when the boiler is not following the command (DHW draw,
@@ -1060,6 +1074,7 @@ class BoilerV3:
             self.u = max(GAS_MIN, min(max_gas, self.B))
         prev_u = self.u
         answer = 0.0
+        waiting: list[str] = []
         if target == "off":
             u = GAS_MIN
         elif emergency:
@@ -1085,8 +1100,20 @@ class BoilerV3:
                 prop = -min(P_DN_MAX, KP_DN * max(0.0, min(-Es, 0.2 - worst)))
             else:
                 prop = min(P_UP_MAX, KP_UP * E)
-            if worst > 0.1:
-                prop = max(prop, min(P_ROOM_MAX, KP_ROOM * (worst - 0.1)))
+            # 0.15.3: a room whose own target has just been raised (left out
+            # of the learning until it arrives) is given time to get there at
+            # the base's power: nothing of its shortfall in the first half of
+            # RECOVER_S, all of it at the end. The surplus above is still not
+            # taken off under it.
+            worst_ans = max(
+                (v * self._patience(k, now) for k, v in zip(ekeys, ebar)), default=0.0
+            )
+            waiting = sorted(
+                k for k, v in zip(ekeys, ebar)
+                if v > 0.1 and self._patience(k, now) < 1.0
+            )
+            if worst_ans > 0.1:
+                prop = max(prop, min(P_ROOM_MAX, KP_ROOM * (worst_ans - 0.1)))
             answer = prop
             u = base + prop + u_z
             if boost:
@@ -1130,9 +1157,24 @@ class BoilerV3:
             "v3_plateau": self._plateau,
             "v3_unwind": round(self._dn_step, 3),
             "v3_answer": round(answer, 2),
+            # Rooms short after their own target's rise whose answer is still
+            # being held back (0.15.3).
+            "v3_patience": waiting,
             "hold_min": round(hold / 60, 1),
         }
         return target, gas_to_pct(self.u), save
+
+    def _patience(self, key: str, now: float) -> float:
+        """How much of a room's shortfall the command answers, 0..1 (0.15.3).
+
+        1 for every room but one whose own target was raised less than
+        RECOVER_S ago and which has not arrived yet (_room_fz, direction up):
+        0 in the first half of that time, then linear up to 1."""
+        fz = self._room_fz.get(key)
+        if fz is None or fz[0] <= 0:
+            return 1.0
+        age = now - (fz[1] - FREEZE_S)
+        return max(0.0, min(1.0, 2.0 * age / RECOVER_S - 1.0))
 
     # -------------------------------------------------------------- detector
 

@@ -299,6 +299,18 @@ gas, ~14 kW). Takes precedence over "Boiler Smart" and the PI while on.
   is taken off the base (`v3_unwind` is the last step down), and with rooms
   short the base rises once in 30 min instead of every 10.
   No new options, nothing new in the saved state.
+- 0.15.3 (the morning of 14-12: the bedroom's own schedule 20 -> 20.5 -> 21 put
+  the full +0.5 on the command in the same minute, 5 % -> 55 %, and the flow
+  sat at the knob's cap for over an hour). A room whose own target has just
+  been raised is short by decision: its shortfall does not count for the
+  answer to the neediest room in the first 45 min after the rise and comes in
+  over the next 45, so a room that gets there at the base's power is not
+  boosted and one that does not is answered as before (`v3_patience` lists the
+  rooms being waited for). Rooms without heads of their own (a pump zone) are
+  the ones this is for. Only that term waits: the surplus is not taken off
+  under such a room, and the zone feed-forward, the boost of a house-wide rise,
+  the emergency and the catch-up after a draw are unchanged. A manual raise of
+  one room waits the same way. No new options, nothing new in the saved state.
 
 Sensors `*_boiler_v3_base`, `*_boiler_v3_gas`, `*_boiler_v3_mode` (with the
 details, the learned flow cap among them, as attributes) show what it does.
