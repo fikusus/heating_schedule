@@ -311,6 +311,23 @@ gas, ~14 kW). Takes precedence over "Boiler Smart" and the PI while on.
   under such a room, and the zone feed-forward, the boost of a house-wide rise,
   the emergency and the catch-up after a draw are unchanged. A manual raise of
   one room waits the same way. No new options, nothing new in the saved state.
+- 0.15.4 (the evening of 14-12: a surplus put the command at the floor and
+  the answer stayed negative for 25 min after the gym and the bedroom had gone
+  short; on the way back the +0.5 stayed on for 10-15 min after the gym had
+  arrived). The averages still start an answer, but each answer term (the
+  surplus taken off, the house's mean shortfall, the neediest room's
+  shortfall) counts only as far as this minute's readings still agree with its
+  average, so it ends when its reason has gone. Readings that stand still are
+  answered exactly as in 0.15.3.
+  Knob hint (`v3_knob_hint`: `up` or none, with `v3_knob_reason` and
+  `v3_knob_min`): after 45 counted minutes with the flow held flat at the
+  learned cap, the burner 0.25 m3/h or more under the command, a room short by
+  its average (rooms within 90 min of a target rise do not count) and no hot
+  water draw. The count runs down at half speed without these signs; the hint
+  clears when it runs out or when the learned cap rises 1 C (the knob was
+  turned), and is not given again within 24 h. There is no "down": the knob
+  only caps the flow, the power is set by v3. The hint's count is kept over a
+  restart. No new options.
 
 Sensors `*_boiler_v3_base`, `*_boiler_v3_gas`, `*_boiler_v3_mode` (with the
 details, the learned flow cap among them, as attributes) show what it does.

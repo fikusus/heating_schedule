@@ -1,4 +1,4 @@
-"""Boiler algorithm v3 (0.14.0-0.15.3): a learned base load in gas units, no weather.
+"""Boiler algorithm v3 (0.14.0-0.15.4): a learned base load in gas units, no weather.
 
 Why. The burner cannot go below ~1.65 m3/h (~14 kW). In a frost the house needs
 more than that and a pause is only paid back later at high power; in a thaw it
@@ -127,6 +127,29 @@ surplus is not taken off under such a room, the zone feed-forward, the boost
 of a house-wide rise, the emergency and the catch-up after a draw are as they
 were. Nothing new is saved (the time of the rise is in "room_fz").
 
+0.15.4 (the evening of 14-12: the house 0.2-0.4 over, the command at the floor
+from 18:45; from 19:15 the gym came down 1.1 C/h and the bedroom's pump came on
+0.4 under, but the averages -- 20 min for heads, 45 for zones -- still said
+"surplus" and the answer stayed negative until 19:49; then it stood at +0.5
+until 20:55 with the gym already back within 0.2).
+The answer to the rooms is confirmed by the averages and ended by the present
+readings: what is taken off for a surplus, what is put on for the house's mean
+shortfall and for the neediest room each count only as far as the reading of
+this minute says the same. An answer therefore still starts as slowly as the
+averages allow (one noisy reading starts nothing) and stops when its reason
+has gone, not 20-45 min later. Only the command: the base is learned from the
+averages as before, and so are the pause, PULSE, the boost and the emergency.
+  The knob: "v3_knob_hint" says "up" after 45 min (net: the count runs down at
+half speed without the sign) of the flow held flat at the knob's cap with the
+burner 0.25 under the command while a room is short that is not within the 90
+min given to a raised target. It stays until the cap is seen 1 K higher (the
+knob was turned), or the count has run out; "up" is not said again within 24 h
+of the last time. "down" is never said: the knob only caps the flow, v3 sets
+the power, so a knob higher than needed costs nothing that v3 can see (the
+learned cap is the highest flow of a day whatever the knob), and a lower one
+would be under the 50 C this boiler wants and would make it cycle on its own
+limit, which PULSE does better with long burns.
+
 The gas meter never feeds the power: it also serves DHW and the cooker. It is
 only used to recognise when the boiler is not following the command (DHW draw,
 its own dip, soft start).
@@ -220,6 +243,14 @@ P_ROOM_MAX = 0.5
 FAR_E = 0.25                     # the house this far short on average and stuck: the base rises as before
 SURPLUS_CLIP = 0.15              # a room counts as this far over its target at most (a head closing late is not the house)
 UP_DEAD = 0.03                   # the house's mean this close to its aim: the base does not creep up
+# 0.15.4
+KNOB_GAP = 0.25                  # at the cap, the burner this far under the command: the knob limits
+KNOB_FLAT = 0.5                  # ... with the flow no more than this above that of 10 min ago (held, not passing)
+KNOB_UP_S = 2700.0               # this long (net) limited with a room short: "turn the knob up"
+KNOB_DECAY = 0.5                 # the count runs down at this speed without the sign
+KNOB_MAX_S = 2 * KNOB_UP_S       # ... from this at most (90 min, then 3 h to run out)
+KNOB_MOVED = 1.0                 # the learned cap this much higher than when the hint was given: the knob was turned
+KNOB_REPEAT_S = 24 * 3600.0      # the same hint is not given again sooner
 
 
 def pct_to_gas(p: float) -> float:
@@ -306,6 +337,12 @@ class BoilerV3:
         self._plateau = False                    # as of the last learning step
         self._up_last = 0.0                      # when the base last rose
         self._dn_step = 0.0                      # what the last learning step took off
+        # 0.15.4: the knob hint
+        self._kn_s = 0.0                         # seconds (net) limited by the knob with a room short
+        self._kn_hint: str | None = None
+        self._kn_at = 0.0                        # when the hint was last given
+        self._kn_cap = 0.0                       # the learned cap at that time
+        self._kn_why = ""
         self.info: dict[str, Any] = {}
 
     # ------------------------------------------------------------ persistence
@@ -346,6 +383,12 @@ class BoilerV3:
             "fz_short": self._fz_short,
             "gap_at": round(self._gap_at),
             "emg_since": self._emg_since,
+            # 0.15.4 (kept over any restart: the hint is about hours)
+            "kn_s": round(self._kn_s),
+            "kn_hint": self._kn_hint,
+            "kn_at": round(self._kn_at),
+            "kn_cap": round(self._kn_cap, 1),
+            "kn_why": self._kn_why,
         }
 
     def load(self, data: dict[str, Any] | None) -> None:
@@ -388,6 +431,11 @@ class BoilerV3:
         k = _f(data.get("kdt"))
         if k is not None:
             self.kdt = max(DT_LO, min(DT_HI, k))
+        self._kn_s = max(0.0, min(KNOB_MAX_S, _f(data.get("kn_s")) or 0.0))
+        self._kn_hint = "up" if data.get("kn_hint") == "up" else None
+        self._kn_at = _f(data.get("kn_at")) or 0.0
+        self._kn_cap = _f(data.get("kn_cap")) or 0.0
+        self._kn_why = str(data.get("kn_why") or "")
         # The running state (0.15.1). Whether it is still good is decided at
         # the next step, by the age of "t".
         t = _f(data.get("t"))
@@ -553,6 +601,7 @@ class BoilerV3:
         raw_now = [max(CLIP_LO, min(CLIP_HI, r["diff"])) for r in fresh]
         # The comfort offset: the house is aimed delta below its targets.
         E_now = (sum(raw_now) / len(raw_now) if raw_now else 0.0) - delta
+        now_v = {r["key"]: v - delta for r, v in zip(fresh, raw_now)}
         ebar = [v - delta for v in ebar]
         E = E_raw - delta
         # The surplus the boiler answers (0.15.2): a room far over its target
@@ -798,6 +847,16 @@ class BoilerV3:
         elif self._sat_since is not None and now - self._sat_last >= SAT_FORGET_S:
             self._sat_since = None
         on_for = now - self.sw_since if sw_on else 0.0
+        # 0.15.4: is it the knob, and is it worth a message.
+        house_rise = (
+            self._freeze_dir > 0 and now - (self._freeze_until - FREEZE_S) < RECOVER_S
+        )
+        kn_short = [] if house_rise else sorted(
+            {k for k, v in zip(ekeys, ebar) if v >= 0.2 and self._patience(k, now) >= 1.0}
+            | set(zone_call)
+        )
+        if self._knob(now, dt, cap, flow, gas, sw_on, w10, kn_short, emergency, recent_dhw):
+            save = True
 
         # Learning, every 10 min.
         if now - self._last_learn >= LEARN_EVERY_S:
@@ -1096,17 +1155,35 @@ class BoilerV3:
             # the base up (0.15.2). A surplus is taken off by the clipped
             # mean, and no further than the neediest room is from "short".
             worst = max(ebar) if ebar else 0.0
+            # 0.15.4: the averages confirm an answer, the present readings end
+            # it. A surplus is taken off only as far as the house is over
+            # right now as well, and no further than the neediest room is from
+            # "short" right now (the gym 0.4 under and falling 1.1 C/h, the
+            # bedroom's pump on 0.4 under, and the averages kept -0.3 on the
+            # command for 25 min more); a shortfall, the house's or a room's,
+            # is answered only as far as it is still there.
+            nows = [now_v.get(k, v) for k, v in zip(ekeys, ebar)]
+            Es_now = (
+                sum(max(-SURPLUS_CLIP - delta, v) for v in nows) / len(nows) if nows else 0.0
+            )
+            worst_now = max(nows) if nows else 0.0
             if E <= 0:
-                prop = -min(P_DN_MAX, KP_DN * max(0.0, min(-Es, 0.2 - worst)))
+                prop = -min(P_DN_MAX, KP_DN * max(
+                    0.0, min(-Es, 0.2 - worst, -Es_now, 0.2 - worst_now)
+                ))
             else:
-                prop = min(P_UP_MAX, KP_UP * E)
+                prop = min(P_UP_MAX, KP_UP * max(0.0, min(E, E_now)))
             # 0.15.3: a room whose own target has just been raised (left out
             # of the learning until it arrives) is given time to get there at
             # the base's power: nothing of its shortfall in the first half of
             # RECOVER_S, all of it at the end. The surplus above is still not
             # taken off under it.
             worst_ans = max(
-                (v * self._patience(k, now) for k, v in zip(ekeys, ebar)), default=0.0
+                (
+                    min(v, now_v.get(k, v)) * self._patience(k, now)
+                    for k, v in zip(ekeys, ebar)
+                ),
+                default=0.0,
             )
             waiting = sorted(
                 k for k, v in zip(ekeys, ebar)
@@ -1160,9 +1237,60 @@ class BoilerV3:
             # Rooms short after their own target's rise whose answer is still
             # being held back (0.15.3).
             "v3_patience": waiting,
+            # 0.15.4: "up" when only the knob can give the short rooms more
+            # (never "down", see the head of this file), and why.
+            "v3_knob_hint": self._kn_hint,
+            "v3_knob_reason": self._kn_why if self._kn_hint else None,
+            "v3_knob_min": round(self._kn_s / 60),
             "hold_min": round(hold / 60, 1),
         }
         return target, gas_to_pct(self.u), save
+
+    def _knob(
+        self, now: float, dt: float, cap: float, flow: float | None, gas: float | None,
+        sw_on: bool, w10: list, short: list[str], emergency: bool, recent_dhw: bool,
+    ) -> bool:
+        """The knob hint (0.15.4). Returns whether the state changed.
+
+        A minute counts when the knob is what holds the burner back and a
+        room is waiting for it: the flow has been at the learned cap within
+        the last 10 min and is not above what it was 10 min ago by more than
+        KNOB_FLAT (held there, or the boiler's dip from there -- a flow on its
+        way up through an old maximum is not a cap), the burner gives
+        KNOB_GAP less than the command, and a room is short (by its average,
+        not one within RECOVER_S of its own or the house's target rise), or
+        it is an emergency. Not during a DHW draw. The count runs down at
+        half speed otherwise, so the boiler's dips do not restart it."""
+        changed = False
+        # The knob was turned up: the flow went above what the cap was.
+        if self._kn_hint and cap >= self._kn_cap + KNOB_MOVED:
+            self._kn_hint, self._kn_s, self._kn_why = None, 0.0, ""
+            changed = True
+        fl = [x[3] for x in w10 if x[3] is not None]
+        limited = (
+            sw_on and not recent_dhw and flow is not None and gas is not None
+            and len(fl) >= 8 and max(fl) >= cap and flow <= fl[0] + KNOB_FLAT
+            and gas <= self.u - KNOB_GAP
+        )
+        if limited and (short or emergency):
+            self._kn_s = min(KNOB_MAX_S, self._kn_s + dt)
+        else:
+            self._kn_s = max(0.0, self._kn_s - KNOB_DECAY * dt)
+        if (
+            self._kn_hint is None and self._kn_s >= KNOB_UP_S
+            and now - self._kn_at >= KNOB_REPEAT_S
+        ):
+            self._kn_hint, self._kn_at, self._kn_cap = "up", now, cap
+            self._kn_why = (
+                f"flow held at the cap {cap:.1f} C for {self._kn_s / 60:.0f} min, "
+                f"burner {max(0.0, self.u - (gas or 0.0)):.1f} m3/h under the command, "
+                f"short: {', '.join(short) or 'emergency'}"
+            )
+            changed = True
+        elif self._kn_hint and self._kn_s <= 0.0:
+            self._kn_hint, self._kn_why = None, ""
+            changed = True
+        return changed
 
     def _patience(self, key: str, now: float) -> float:
         """How much of a room's shortfall the command answers, 0..1 (0.15.3).
