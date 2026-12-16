@@ -147,6 +147,7 @@ SENSOR_SPECS: list[dict[str, Any]] = [
             "v3_duty", "v3_flow_cap", "v3_gas_min", "v3_zone_call", "v3_limited",
             "v3_room_frozen", "v3_dt_gas", "v3_plateau", "v3_unwind", "v3_answer",
             "v3_patience", "v3_knob_hint", "v3_knob_reason", "v3_knob_min",
+            "v3_repay_min",
         ),
     },
     {

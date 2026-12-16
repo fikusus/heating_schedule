@@ -1,4 +1,4 @@
-"""Boiler algorithm v3 (0.14.0-0.15.4): a learned base load in gas units, no weather.
+"""Boiler algorithm v3 (0.14.0-0.15.5): a learned base load in gas units, no weather.
 
 Why. The burner cannot go below ~1.65 m3/h (~14 kW). In a frost the house needs
 more than that and a pause is only paid back later at high power; in a thaw it
@@ -150,6 +150,40 @@ learned cap is the highest flow of a day whatever the knob), and a lower one
 would be under the 50 C this boiler wants and would make it cycle on its own
 limit, which PULSE does better with long burns.
 
+0.15.5 (the night of 15/16-12: a shower 22:27-22:41 and the morning's taps
+06:08-07:33. Every stretch of the burner far under the command in 24 h of
+records, eleven of them, 98 min, lies in those two windows; in the 195 min
+outside them with a command of 2.1 m3/h or more the burner followed. The flow
+was 41-49 C at their start, 3-10 K under the knob's plateau).
+A draw and what the boiler does after it are one episode. The Heatronic goes
+to its minimum for a draw within a minute and after it heats at the minimum
+for 4-16 min more under any command, then ramps up by itself. Only the first
+kind of draw was known (the heating flow collapsing, 1 K a minute); the other
+-- the pipe sensors standing still, the return even rising: no circulation --
+read as the boiler's own "dip", so the shower was a draw only after 9 min,
+"limited" was shown for it, and the base went up 0.03 a step during it and
+after it for rooms that were short of a boiler busy elsewhere, not of a base
+too low.
+  A draw is also: the burner down by 0.45 m3/h within two minutes to its
+minimum under a command 0.6 over it, the return not falling with it, the flow
+under the knob's cap (at the cap it stays the boiler's dip, as before).
+  The episode lasts from the first sign until the burner has been clearly
+off its minimum for three minutes (0.35 over it -- so a burner held by the
+knob is not kept in it -- or the command itself not clearly above the dead
+zone of the minimum) and no sign has been seen for ten; it is given up an
+hour after the last sign. Through it nothing is learned and
+nothing is counted (base, minimum, flow - return, plateau, "limited", the
+knob's count stands still), and the command is not raised into a burner that
+does not take it (it is held for ten minutes after each sign, as before).
+  After it the rooms are short by what the episode took: for as long as it
+lasted (10-60 min) the base does not rise -- the answer to the rooms repays
+it -- unless the house is 0.25 short on average ("v3_repay_min").
+  A room coasting down to its own lowered target (the bedroom at 21:00) is
+over it by decision: until its reading has got down to the target, what it is
+over is no surplus of the house and the command is not cut for it (0.15.3 in
+reverse; it is left out of the learning as before, and for longer). Its
+pump's feed-forward is as it was.
+
 The gas meter never feeds the power: it also serves DHW and the cooker. It is
 only used to recognise when the boiler is not following the command (DHW draw,
 its own dip, soft start).
@@ -251,6 +285,14 @@ KNOB_DECAY = 0.5                 # the count runs down at this speed without the
 KNOB_MAX_S = 2 * KNOB_UP_S       # ... from this at most (90 min, then 3 h to run out)
 KNOB_MOVED = 1.0                 # the learned cap this much higher than when the hint was given: the knob was turned
 KNOB_REPEAT_S = 24 * 3600.0      # the same hint is not given again sooner
+# 0.15.5
+DHW_STEP = 0.45                  # the burner down by this much in two minutes, to its minimum ...
+DHW_STEP_RET = 0.3               # ... the return not falling by more than this with it: a draw, not the flow regulator
+OFF_MIN = 0.35                   # the burner this far over its minimum: the boiler has let go of it
+FOLLOW_N = 3                     # ... for this many minutes: the draw's episode is over
+DHW_QUIET_S = 600.0              # ... and no sign of a draw for this long
+AFTER_MAX_S = 3600.0             # an episode is given up this long after its last sign
+REPAY_MIN_S, REPAY_MAX_S = 600.0, 3600.0   # after an episode the base does not rise for as long as it lasted
 
 
 def pct_to_gas(p: float) -> float:
@@ -343,6 +385,11 @@ class BoilerV3:
         self._kn_at = 0.0                        # when the hint was last given
         self._kn_cap = 0.0                       # the learned cap at that time
         self._kn_why = ""
+        # 0.15.5: a draw's episode (first sign, last sign), and until when
+        # the base waits for the answer to repay what it took.
+        self._ep_since: float | None = None
+        self._ep_last = 0.0
+        self._repay_until = 0.0
         self.info: dict[str, Any] = {}
 
     # ------------------------------------------------------------ persistence
@@ -383,6 +430,10 @@ class BoilerV3:
             "fz_short": self._fz_short,
             "gap_at": round(self._gap_at),
             "emg_since": self._emg_since,
+            # 0.15.5
+            "ep_since": self._ep_since,
+            "ep_last": round(self._ep_last),
+            "repay_until": round(self._repay_until),
             # 0.15.4 (kept over any restart: the hint is about hours)
             "kn_s": round(self._kn_s),
             "kn_hint": self._kn_hint,
@@ -465,7 +516,7 @@ class BoilerV3:
         self._raised = floats("raised")
         self._pump_since = floats("pump_since")
         self._room_fz = {
-            k: (1 if v[0] > 0 else -1, v[1]) for k, v in pairs("room_fz").items()
+            k: (1 if v[0] > 0 else -2 if v[0] <= -2 else -1, v[1]) for k, v in pairs("room_fz").items()
         }
         self._boost_until = _f(data.get("boost_until")) or 0.0
         self._boost_since = _f(data.get("boost_since")) or 0.0
@@ -475,6 +526,9 @@ class BoilerV3:
         self._fz_short = _f(data.get("fz_short"))
         self._gap_at = _f(data.get("gap_at")) or 0.0
         self._emg_since = _f(data.get("emg_since"))
+        self._ep_since = _f(data.get("ep_since"))
+        self._ep_last = _f(data.get("ep_last")) or 0.0
+        self._repay_until = _f(data.get("repay_until")) or 0.0
 
     # -------------------------------------------------------------- flow cap
 
@@ -550,6 +604,8 @@ class BoilerV3:
             self._fz_short = None
             self._boost_until = 0.0           # what it was for is not known any more
             self._catchup_until = 0.0
+            self._ep_since = None
+            self._repay_until = 0.0
 
         if self.B is None:
             sw_on0 = self.sw == "on"
@@ -705,11 +761,17 @@ class BoilerV3:
         if not self._samples or now - self._samples[-1][0] >= 55:
             self._samples.append((now, self.u, gas, flow, sw_on, ret))
         abn, kind = self._detect(now, sw_on, cap)
+        # 0.15.5: a draw known by the burner's step is a draw for everything
+        # but the catch-up after it (that stays with the draws known before:
+        # the answer to the rooms repays the rest).
+        step_draw = kind == "draw"
+        if step_draw:
+            kind = "dhw"
         if abn:
             if self._abn_since is None:
                 self._abn_since = now
                 self._abn_dhw = False
-            self._abn_dhw = self._abn_dhw or kind == "dhw"
+            self._abn_dhw = self._abn_dhw or (kind == "dhw" and not step_draw)
             self._abn_last = now
             if kind == "dhw":
                 self._dhw_last = now
@@ -721,7 +783,12 @@ class BoilerV3:
         # The boiler's own dip to minimum is not a draw: nothing is held or
         # frozen for it, the base and the command just do not rise (below).
         dip = kind == "dip"
-        recent_dhw = (abn and kind in ("dhw", "cutoff")) or now - self._dhw_last < 600
+        # 0.15.5: a draw and what the boiler does after it are one episode,
+        # from the first sign until the burner follows the command again.
+        after = self._episode(now, sw_on, abn and kind == "dhw")
+        recent_dhw = (
+            (abn and kind in ("dhw", "cutoff")) or now - self._dhw_last < 600 or after
+        )
 
         # Target changes, room by room (a room dropping out is not a change).
         cur_t = {r["key"]: r["target"] for r in rows if _f(r.get("target")) is not None}
@@ -782,8 +849,16 @@ class BoilerV3:
             save = True
         # A room left out comes back when it has arrived at its new target
         # (as the house does below), or after 4 h.
+        diff_now = {r["key"]: r["diff"] for r in fresh}
         for k, (d, until) in list(self._room_fz.items()):
             x = self._ema[k][1] - delta if k in self._ema else None
+            # 0.15.5: on its way down a room is "coasting" (-1) until its
+            # reading has first got to the new target, then only "left out of
+            # the learning" (-2) as before: what it is over after that is its
+            # pump's hysteresis, and is judged as any room's.
+            if d == -1 and diff_now.get(k, -9.0) >= -0.05:
+                self._room_fz[k] = (-2, until)
+                save = True
             if (
                 now >= until or x is None or k not in cur_t
                 or (d > 0 and x <= 0.05) or (d < 0 and x >= -0.05)
@@ -840,7 +915,7 @@ class BoilerV3:
             saturated = True                  # at minimum by itself: more is not taken
         # (0.15.1: one minute without the sign no longer restarts the half
         # hour of "limited".)
-        if saturated and R >= 1:
+        if saturated and R >= 1 and not after:    # (0.15.5: a draw is not the knob)
             if self._sat_since is None:
                 self._sat_since = now
             self._sat_last = now
@@ -855,7 +930,7 @@ class BoilerV3:
             {k for k, v in zip(ekeys, ebar) if v >= 0.2 and self._patience(k, now) >= 1.0}
             | set(zone_call)
         )
-        if self._knob(now, dt, cap, flow, gas, sw_on, w10, kn_short, emergency, recent_dhw):
+        if self._knob(now, dt, cap, flow, gas, sw_on, w10, kn_short, emergency, recent_dhw, after):
             save = True
 
         # Learning, every 10 min.
@@ -969,6 +1044,11 @@ class BoilerV3:
                 )
                 up = Eq > -0.05 or (callq and Eq_raw > -0.05)
                 down = 0.0
+                # 0.15.5: what a draw's episode has left the rooms short of is
+                # repaid by the answer; the base waits as long as the episode
+                # lasted, unless the house is far short on average.
+                if self._repay_until > now and Eq < FAR_E:
+                    saturated = True
                 if Rq >= 1 and up and burning and not saturated and not soft:
                     if self._plateau and now - self._up_last < PLAT_UP_EVERY_S:
                         pass                  # at the plateau: one step in 30 min
@@ -1155,6 +1235,19 @@ class BoilerV3:
             # the base up (0.15.2). A surplus is taken off by the clipped
             # mean, and no further than the neediest room is from "short".
             worst = max(ebar) if ebar else 0.0
+            # 0.15.5: a room coasting down to its own lowered target (not yet
+            # there by its reading) is over it by decision, not by too much
+            # heat: the house's mean, surplus and shortfall, is taken without
+            # it (unless it is the only room).
+            coast = {k for k, fz in self._room_fz.items() if fz[0] == -1}
+            av = [(k, v) for k, v in zip(ekeys, ebar) if k not in coast]
+            E_a, E_now_a, Es_a = E, E_now, Es
+            if coast and av:
+                E_a = sum(v for _, v in av) / len(av)
+                E_now_a = sum(now_v.get(k, v) for k, v in av) / len(av)
+                Es_a = sum(max(-SURPLUS_CLIP - delta, v) for _, v in av) / len(av)
+            else:
+                av = list(zip(ekeys, ebar))
             # 0.15.4: the averages confirm an answer, the present readings end
             # it. A surplus is taken off only as far as the house is over
             # right now as well, and no further than the neediest room is from
@@ -1163,16 +1256,17 @@ class BoilerV3:
             # command for 25 min more); a shortfall, the house's or a room's,
             # is answered only as far as it is still there.
             nows = [now_v.get(k, v) for k, v in zip(ekeys, ebar)]
+            nows_a = [now_v.get(k, v) for k, v in av]
             Es_now = (
-                sum(max(-SURPLUS_CLIP - delta, v) for v in nows) / len(nows) if nows else 0.0
+                sum(max(-SURPLUS_CLIP - delta, v) for v in nows_a) / len(nows_a) if nows_a else 0.0
             )
             worst_now = max(nows) if nows else 0.0
-            if E <= 0:
+            if E_a <= 0:
                 prop = -min(P_DN_MAX, KP_DN * max(
-                    0.0, min(-Es, 0.2 - worst, -Es_now, 0.2 - worst_now)
+                    0.0, min(-Es_a, 0.2 - worst, -Es_now, 0.2 - worst_now)
                 ))
             else:
-                prop = min(P_UP_MAX, KP_UP * max(0.0, min(E, E_now)))
+                prop = min(P_UP_MAX, KP_UP * max(0.0, min(E_a, E_now_a)))
             # 0.15.3: a room whose own target has just been raised (left out
             # of the learning until it arrives) is given time to get there at
             # the base's power: nothing of its shortfall in the first half of
@@ -1203,7 +1297,7 @@ class BoilerV3:
             u = max(GAS_MIN, min(max_gas, u))
             step = dt / 60.0
             u = max(prev_u - 0.30 * step, min(prev_u + 0.15 * step, u))
-            if dip:
+            if dip or after:
                 u = min(u, prev_u)            # the boiler is not taking it: do not push
         self.u = max(GAS_MIN, min(max_gas, u))
 
@@ -1219,8 +1313,8 @@ class BoilerV3:
             "rooms_short": R,
             "v3_zone_ff": round(u_z, 2),
             "v3_boost": boost,
-            "v3_dhw": now - self._dhw_last < 600,
-            "v3_abnormal": kind,
+            "v3_dhw": now - self._dhw_last < 600 or after,
+            "v3_abnormal": kind or ("after" if after else None),
             "v3_frozen": bool(self._freeze_dir),
             "v3_duty": round(self._burn, 2),
             "v3_flow_cap": round(cap, 1),
@@ -1242,13 +1336,51 @@ class BoilerV3:
             "v3_knob_hint": self._kn_hint,
             "v3_knob_reason": self._kn_why if self._kn_hint else None,
             "v3_knob_min": round(self._kn_s / 60),
+            # 0.15.5: minutes for which the base still waits after a draw.
+            "v3_repay_min": round(max(0.0, self._repay_until - now) / 60),
             "hold_min": round(hold / 60, 1),
         }
         return target, gas_to_pct(self.u), save
 
+    def _episode(self, now: float, sw_on: bool, sign: bool) -> bool:
+        """A draw and what the boiler does after it (0.15.5). Returns whether
+        an episode is on.
+
+        It starts with a sign of a draw and ends when no sign has been seen
+        for DHW_QUIET_S and the boiler has let go of its minimum for FOLLOW_N
+        minutes: the burner OFF_MIN over it (whatever the command: at the
+        knob's cap it gives less than asked and that is not the draw), or the
+        command itself not clearly above the dead zone of the minimum (then
+        there is nothing to see). The base then waits for as long as the episode
+        lasted (REPAY_MIN_S..REPAY_MAX_S). With the switch off, or
+        AFTER_MAX_S after the last sign, it is given up: whatever holds the
+        burner back then is not a draw."""
+        if sign:
+            if self._ep_since is None:
+                self._ep_since = now
+            self._ep_last = now
+        if self._ep_since is None:
+            return False
+        if not sw_on or now - self._ep_last >= AFTER_MAX_S:
+            self._ep_since = None
+            return False
+        last = list(self._samples)[-FOLLOW_N:]
+        follows = len(last) == FOLLOW_N and all(
+            x[4] and x[2] is not None and x[2] > 1.2
+            and (x[1] < self.gmin + DIP_CMD or x[2] >= self.gmin + OFF_MIN)
+            for x in last
+        )
+        if follows and now - self._ep_last >= DHW_QUIET_S:
+            lasted = now - self._ep_since
+            self._repay_until = now + max(REPAY_MIN_S, min(REPAY_MAX_S, lasted))
+            self._ep_since = None
+            return False
+        return True
+
     def _knob(
         self, now: float, dt: float, cap: float, flow: float | None, gas: float | None,
         sw_on: bool, w10: list, short: list[str], emergency: bool, recent_dhw: bool,
+        after: bool = False,
     ) -> bool:
         """The knob hint (0.15.4). Returns whether the state changed.
 
@@ -1260,7 +1392,9 @@ class BoilerV3:
         KNOB_GAP less than the command, and a room is short (by its average,
         not one within RECOVER_S of its own or the house's target rise), or
         it is an emergency. Not during a DHW draw. The count runs down at
-        half speed otherwise, so the boiler's dips do not restart it."""
+        half speed otherwise, so the boiler's dips do not restart it; through
+        a draw's episode it stands still (0.15.5: a draw says nothing about
+        the knob either way)."""
         changed = False
         # The knob was turned up: the flow went above what the cap was.
         if self._kn_hint and cap >= self._kn_cap + KNOB_MOVED:
@@ -1274,6 +1408,8 @@ class BoilerV3:
         )
         if limited and (short or emergency):
             self._kn_s = min(KNOB_MAX_S, self._kn_s + dt)
+        elif after:
+            pass
         else:
             self._kn_s = max(0.0, self._kn_s - KNOB_DECAY * dt)
         if (
@@ -1314,6 +1450,12 @@ class BoilerV3:
                  to the hot water); without a return sensor: gas does not
                  match the command while the flow falls. Or gas with the
                  heating switched off
+                 0.15.5: or the burner down by DHW_STEP within two minutes
+                 to its minimum under a command well above it, the return not
+                 falling with it and the flow under the knob's cap (the
+                 diverter has shut the heating off: the pipe sensors stand
+                 still, flow - return says nothing). Returned as 'draw',
+                 shown as 'dhw'
         'dip'    (needs the return sensor) the burner at its minimum under a
                  command well above it, the heat still going into the heating:
                  the boiler's own flow regulator at the knob's cap
@@ -1379,6 +1521,24 @@ class BoilerV3:
 
         if self._ign_at is not None and now - self._ign_at < 480:
             return True, "soft"
+        # 0.15.5: a draw with the heating shut off. The burner steps to its
+        # minimum within a minute (the flow regulator at the knob's cap comes
+        # down gradually and with the flow at the cap), and the return does
+        # not fall with it (22:28 15-12: 2.31 -> 1.64 m3/h, return 35.8 ->
+        # 37.3 in 3 min; 06:58, 07:08 16-12 the same). Two samples at the
+        # minimum: one is the meter.
+        if following and ret is not None and len(s) >= 4 and flow < cap:
+            g1 = s[-2][2]
+            high = [x for x in s[-4:-2] if x[2] is not None and x[5] is not None]
+            if (
+                g1 is not None and max(gas, g1) <= self.gmin + DIP_GAS
+                and min(x[1] for x in s[-4:]) >= self.gmin + DIP_CMD
+                and any(
+                    x[2] >= max(gas, g1) + DHW_STEP and ret >= x[5] - DHW_STEP_RET
+                    for x in high
+                )
+            ):
+                return True, "draw"
         # The boiler's own dip: at its minimum for minutes under a command
         # that is well above the dead zone of the minimum.
         if (

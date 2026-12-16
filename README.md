@@ -328,6 +328,20 @@ gas, ~14 kW). Takes precedence over "Boiler Smart" and the PI while on.
   turned), and is not given again within 24 h. There is no "down": the knob
   only caps the flow, the power is set by v3. The hint's count is kept over a
   restart. No new options.
+- 0.15.5 (the evening and morning of 15-16 Dec: a shower and morning taps
+  looked like a heating dip, the boiler then held its minimum for 4-16 min
+  more, and v3 raised its base and showed "limited" into power the boiler was
+  not giving). A second draw signature: the burner steps down to its minimum
+  with the return not falling and the flow under the cap (a long shower takes
+  about the heating's own gas, so there is no spike); the shower of 15-12 is
+  seen at 22:29 instead of 22:36. A draw episode lasts until the burner is off
+  its minimum: nothing is learned, the command is not raised and the knob
+  count stands still. Afterwards the base waits as long as the episode lasted
+  (10-60 min, `v3_repay_min`) unless the house is 0.25 short; `v3_abnormal`
+  can read `after`. A room coasting down to its own lowered target is no
+  longer counted as the house's surplus. The zone feed-forward, the cap
+  reference and the catch-up are unchanged. The episode is kept over a
+  restart; a 0.15.4 state loads. No new options.
 
 Sensors `*_boiler_v3_base`, `*_boiler_v3_gas`, `*_boiler_v3_mode` (with the
 details, the learned flow cap among them, as attributes) show what it does.
